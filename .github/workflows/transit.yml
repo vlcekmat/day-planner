@@ -1,0 +1,25 @@
+# Every night: pack PID's open timetable (Prague public transport) for the iPhone app.
+# The app downloads the result from the "transit-pid" release.
+name: Pack PID timetable
+on:
+  schedule:
+    - cron: '15 4 * * *'   # after PID publishes its daily data (about 4:30 Prague time in winter)
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and pack
+        run: |
+          curl -sSfL -o PID_GTFS.zip https://data.pid.cz/PID_GTFS.zip
+          TZ=Europe/Prague python3 transit/pack.py PID_GTFS.zip pid.json.gz 8
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view transit-pid >/dev/null 2>&1 || gh release create transit-pid --title "PID timetable (daily)" \
+            --notes "Packed every night from PID open data (https://pid.cz/o-systemu/opendata/), CC BY 4.0. Used by the iPhone app." --latest=false
+          gh release upload transit-pid pid.json.gz --clobber

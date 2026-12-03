@@ -79,7 +79,8 @@ async function google(mode, from, to, { arriveBy, departAt, vehicles }) {
 }
 
 // ---- the iPhone app: Apple Maps search and travel times (set by the app; the web app never sets it) ----
-let native = null; // { geocode(text, near) -> {lat,lng} | null, route(mode, from, to, opt) -> {seconds, leave, arrive} | {error} }
+let native = null; // { geocode(text, near) -> {lat,lng} | null, route(mode, from, to, opt) -> {seconds} | {error},
+                   //   transit?(from, to, opt) -> {leave, arrive, legs: [{kind: 'walk'|'ride', dep, arr, line, headsign, from, to}]} | null }
 export const useNativeMaps = n => { native = n; };
 
 async function apple(mode, from, to, { arriveBy, departAt }) {
@@ -87,6 +88,10 @@ async function apple(mode, from, to, { arriveBy, departAt }) {
   if (!a) return { error: 'geocode', side: 'origin' };
   if (!b) return { error: 'geocode', side: 'destination' };
   const soon = Date.now() + MIN;
+  if (mode === 'transit' && native.transit) { // a timetable on the phone (e.g. PID in Prague): real lines and departures
+    const j = await native.transit(a, b, arriveBy != null ? { arriveBy } : { departAt: Math.max(departAt ?? soon, soon) }).catch(() => null);
+    if (j) return timetableRoute(j);
+  }
   const r = await native.route(mode, a, b, arriveBy != null ? { arriveBy: Math.max(arriveBy, soon) } : { departAt: Math.max(departAt ?? soon, soon) });
   if (r.error) return { error: r.error === 'geocode' ? 'geocode' : 'noroute' };
   const total = Math.round(r.seconds / 60) * MIN || MIN;
@@ -95,6 +100,21 @@ async function apple(mode, from, to, { arriveBy, departAt }) {
   const m = mode === 'transit' && km(a, b) < 1.2 ? 'walk' : mode;
   const label = m === 'car' ? `Drive ${dur(mins(total))}` : m === 'transit' ? `Public transport ${dur(mins(total))}` : `${MODE_LABEL[m]} ${dur(mins(total))}`;
   return { mode, leave, arrive: leave + total, steps: [{ type: m, min: mins(total), line: m === 'transit' ? label : undefined, text: label }] };
+}
+
+/** A journey from the phone's timetable as travel steps (same shape as Google's). */
+function timetableRoute(j) {
+  const steps = []; let walk = 0;
+  for (const l of j.legs) {
+    if (l.kind === 'walk') { walk += l.arr - l.dep; continue; }
+    if (walk >= MIN) steps.push({ type: 'walk', min: mins(walk), text: `Walk ${dur(mins(walk))}` });
+    walk = 0;
+    steps.push({ type: 'transit', line: l.line, min: mins(l.arr - l.dep), src: j.source,
+      text: `${l.line}${l.headsign ? ` (towards ${l.headsign})` : ''}: ${l.from} ${fmt(l.dep)} → ${l.to} ${fmt(l.arr)}` });
+  }
+  if (walk >= MIN) steps.push({ type: 'walk', min: mins(walk), text: `Walk ${dur(mins(walk))}` });
+  if (!steps.length) steps.push({ type: 'walk', min: mins(j.arrive - j.leave), text: `Walk ${dur(mins(j.arrive - j.leave))}` });
+  return { mode: 'transit', leave: j.leave, arrive: j.arrive, steps };
 }
 
 // ---- fallback: straight-line estimate via OpenStreetMap geocoding (no key needed) ----
