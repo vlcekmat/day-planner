@@ -494,3 +494,5 @@ details.adv > summary { color: var(--muted); font-weight: 600; }
 .swiping { position: relative; z-index: 1; }
 .swipebg { position: absolute; z-index: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 18px; background: color-mix(in srgb, var(--bad, #e5484d) 55%, var(--panel)); color: #fff; font-weight: 600; transition: background .12s; pointer-events: none; }
 .swipebg.arm { background: var(--bad, #e5484d); }
+.wzhead { grid-template-columns: 40px 1fr auto 36px; }
+.wzx { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--line); color: var(--text); font-size: 19px; line-height: 1; justify-self: end; }

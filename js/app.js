@@ -1051,7 +1051,22 @@ const wizSteps = () => {
     : k === 'split' ? longTask(t)
     : k === 'clash' ? itemClash(t).length > 0 : true);
 };
-function wizStart(kind) { wiz = { kind, step: 0, id: null, ret: false, from: view, detail: null }; wizRender(); setTimeout(() => $('#wzname')?.focus(), 320); }
+/** Closing while adding never loses anything: it pauses, and you can carry on from the same question. */
+let wizPaused = null;
+function wizClose() {
+  if (!wiz) return closeSheet();
+  const name = $('#wzname')?.value;
+  if (name != null) wiz.draft = name;
+  wizPaused = wiz; wiz = null; closeSheet();
+  if (wizPaused.id) render(); // the task already exists with what you answered so far
+  if (!wizPaused.id && !(wizPaused.draft || '').trim()) { wizPaused = null; return; }
+  toast(`${wizPaused.kind === 'habit' ? 'Habit' : 'Task'} paused`, { label: 'Continue', fn: wizResume });
+}
+function wizResume() { if (!wizPaused) return; wiz = wizPaused; wizPaused = null; wizRender(); }
+function wizStart(kind) {
+  if (wizPaused?.kind === kind && (!wizPaused.id || findTask(wizPaused.id))) return wizResume(); // pick up where you left off
+  wizPaused = null;
+  wiz = { kind, step: 0, id: null, ret: false, from: view, detail: null }; wizRender(); setTimeout(() => $('#wzname')?.focus(), 320); }
 function wizGo(key) { const i = wizSteps().indexOf(key); if (i >= 0) { wiz.step = i; wizRender(); } }
 function wizNext() {
   const cur = wiz.key || wizSteps()[wiz.step]; // the question on screen (answers can change the list of steps)
@@ -1162,7 +1177,7 @@ function wizRender() {
     q = d[1]; body = wizDetailBody(t, wiz.detail); next = `<button class="primary" data-act="wz-detail" data-k="">Done</button>`; skip = false;
   } else if (key === 'name') {
     q = hab ? 'What do you want to do regularly?' : 'What do you need to do?';
-    body = `<textarea id="wzname" rows="2" placeholder="${hab ? 'e.g. Stretch' : 'e.g. Call the bank'}" enterkeyhint="next">${esc(t?.title || '')}</textarea>`;
+    body = `<textarea id="wzname" rows="2" placeholder="${hab ? 'e.g. Stretch' : 'e.g. Call the bank'}" enterkeyhint="next">${esc(t?.title || wiz.draft || '')}</textarea>`;
     next = `<button class="primary" data-act="wz-next" data-needs="#wzname">Next</button>`; skip = false;
   } else if (key === 'cat') {
     q = 'Which category?';
@@ -1236,7 +1251,7 @@ function wizRender() {
     next = `<button class="primary" data-act="wz-done">Add ${kind.toLowerCase()}</button><button data-act="wz-done" data-more="1">Open the full editor</button>`; skip = false;
   }
   const skipBtn = skip ? `<button class="ghost" data-act="wz-next">${wiz.ret ? 'Keep as is' : 'Skip'}</button>` : '';
-  openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 || wiz.detail ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}</div>
+  openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 || wiz.detail ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}<button class="wzx" data-act="wz-close" aria-label="Close">×</button></div>
     <h3 class="wzq">${q}</h3>${body}<div class="wzfoot">${next}${skipBtn}</div></div>`);
   const enter = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fn(); } }); };
   enter('#wzname', wizNext); enter('#wzmin', () => act['wz-min']()); enter('#wzcat', () => act['wz-cat-new']()); enter('#wzplace', () => act['wz-place-new']()); enter('#wzthing', () => act['wz-thing-new']());
@@ -1884,6 +1899,7 @@ const act = {
   'wiz-new'({ k }) { wizStart(k); },
   wz({ k, v }) { wizAnswer(k, v); },
   'wz-next'() { wizNext(); },
+  'wz-close'() { wizClose(); },
   'wz-detail'({ k }) { wiz.detail = k || null; wizRender(); },
   'wz-cat-new'() {
     const name = $('#wzcat')?.value.trim(); if (!name) return;
@@ -2231,7 +2247,7 @@ function onBind(e) {
 }
 document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
-$('#sheet .backdrop').addEventListener('click', closeSheet);
+$('#sheet .backdrop').addEventListener('click', () => { if (wiz) wizClose(); else closeSheet(); });
 addEventListener('scroll', () => $('#tipbox')?.remove(), true);
 
 // Swipe the sheet down to dismiss it (from the handle, or anywhere when its content is scrolled to the top).
@@ -2265,7 +2281,7 @@ addEventListener('scroll', () => $('#tipbox')?.remove(), true);
     const speed = dy / Math.max(1, Date.now() - t0); // px per ms
     panel.style.transition = backdrop.style.transition = '';
     panel.style.transform = backdrop.style.opacity = '';
-    if (dy > panel.offsetHeight * 0.25 || (dy > 40 && speed > 0.5)) closeSheet();
+    if (dy > panel.offsetHeight * 0.25 || (dy > 40 && speed > 0.5)) { if (wiz) wizClose(); else closeSheet(); }
   };
   panel.addEventListener('touchend', end);
   panel.addEventListener('touchcancel', end);
