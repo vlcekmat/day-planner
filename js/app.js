@@ -321,6 +321,24 @@ function render() {
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view === 'settings' || (view === 'today' && weekView);
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
+  animateScreen();
+}
+
+/** Gentle motion when you move to another screen; plain redraws of the same screen stay still. */
+const TAB_ORDER = ['today', 'habits', 'tasks', 'items', 'settings'];
+let lastScreen = null;
+function animateScreen() {
+  const sc = { view, day: view === 'today' ? curDay : '', week: view === 'today' && weekView, page: view === 'settings' ? setPage || '' : '' };
+  const prev = lastScreen; lastScreen = sc;
+  if (!prev || JSON.stringify(prev) === JSON.stringify(sc)) return;
+  let dir = 0; // -1 comes from the left, 1 from the right, 0 fades up
+  if (prev.view !== sc.view) dir = Math.sign(TAB_ORDER.indexOf(sc.view) - TAB_ORDER.indexOf(prev.view));
+  else if (prev.week !== sc.week) dir = 0;
+  else if (prev.day !== sc.day) dir = sc.day > prev.day ? 1 : -1;
+  else if (prev.page !== sc.page) dir = sc.page ? 1 : -1;
+  main.classList.remove('in-l', 'in-r', 'in-up');
+  void main.offsetWidth; // restart the animation
+  main.classList.add(dir > 0 ? 'in-r' : dir < 0 ? 'in-l' : 'in-up');
 }
 
 let weekView = false;
@@ -911,8 +929,28 @@ function daysText(t) {
   return DAYS.filter(([v]) => d.includes(v)).map(([, l]) => l).join(' ');
 }
 const listJoin = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+/** Upcoming planned pieces of a task: [{k, start, end}] from now on, across planned days. */
+function plannedOf(id) {
+  const today = U.todayKey(), now = Date.now(), out = [];
+  for (const k of Object.keys(S.days).filter(k => k >= today).sort()) {
+    for (const b of S.days[k].plan?.blocks || []) if (b.type === 'task' && b.taskId === id && !b.skip && b.end > now) out.push({ k, start: b.start, end: b.end });
+  }
+  return out;
+}
+const plannedText = id => { const l = plannedOf(id); return l.length ? l.map(b => `${U.dayLabel(b.k).toLowerCase()} ${U.fmt(b.start)}–${U.fmt(b.end)}`).join(', ') : ''; };
+const FILTER_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>';
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
+let taskViewChips = [];
+/** Sort and filter, kept out of the list itself. */
+function openTaskView() {
+  const tv = taskView();
+  openSheet(`<p class="kind">Tasks</p><h3>Sort and filter</h3>
+    <p class="lbl">Group by</p>
+    <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="lbl">Show</p>
+    <div class="chips">${taskViewChips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i> ` : ''}${esc(name)} <span class="muted">${n}</span></button>`).join('')}</div>`);
+}
 function renderTasks() {
   cats();
   const today = U.todayKey(), tv = taskView();
@@ -933,13 +971,15 @@ function renderTasks() {
   const row = t => {
     const c = catOf(t), pr = priOf(t);
     const eff = isFun(t) ? '' : effortOf({ ...t, remaining: dailyMin(t) * MIN });
-    const meta = [...(t.block && !t.done && blockedNow(t) ? [blockText(t)] : []), U.dur(t.remaining), ...(perDayText(t) ? [perDayText(t)] : []), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
+    // keep rows calm: time, deadline, and whether it's planned; everything else is in the detail
+    const meta = [...(t.block && !t.done && blockedNow(t) ? [blockText(t)] : []), U.dur(t.remaining)];
+    void eff;
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}" data-swipe="task:${t.id}">
       <button class="chk ${t.done || (t.habit && doneToday(t, t._occ)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}"${t._occ != null ? ` data-occ="${t._occ}"` : ''} aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
-        <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}${atRisk.has(t.id) ? ' risk' : ''}">${esc(dueText(t))}${atRisk.has(t.id) ? ' · won\'t make it' : ''}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
+        <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}${atRisk.has(t.id) ? ' risk' : ''}">${esc(dueText(t))}${atRisk.has(t.id) ? ' · won\'t make it' : ''}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}${!t.done && !t.habit && plannedOf(t.id).length ? '<span class="planned">Planned</span>' : ''}</span></div>
       ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
   };
   const section = (title, list, color) => list.length ? `<section class="tgroup">
@@ -963,15 +1003,14 @@ function renderTasks() {
       ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => t._w === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
     return;
   }
-  main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>${replanNotice()}
-
-
-    <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
-    <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
+  taskViewChips = fchips;
+  const curF = fchips.find(f => f[0] === tv.filter);
+  const fold = (title, list, extra = '') => list.length ? `<details class="donebox"><summary>${title} (${list.length})</summary><ul class="tasks${extra}">${sortT(list).map(row).join('')}</ul>${extra === ' done' ? '<button data-act="clear-done">Clear done tasks</button>' : ''}</details>` : '';
+  main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div>
+    <button class="iconbtn" data-act="tview" aria-label="Sort and filter">${FILTER_ICON}</button></header>${replanNotice()}
+    ${tv.filter !== 'all' && curF ? `<div class="chips fnow"><button class="on" data-act="tfilter" data-v="all">${esc(curF[1])} ×</button></div>` : ''}
     ${body}
-    ${later.length ? section('Later', later) : ''}
-    ${blocked.length ? section('Blocked', blocked) : ''}
-    ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
+    ${fold('Later', later)}${fold('Blocked', blocked)}${fold('Done', done, ' done')}
 `;
 }
 
@@ -1180,7 +1219,8 @@ function wizDetailBody(t, k) {
 }
 function wizRender() {
   const steps = wizSteps(), key = steps[wiz.step], t = wiz.id && findTask(wiz.id), hab = wiz.kind === 'habit';
-  wiz.key = key;
+  const shown = key + '|' + (wiz.detail || ''), moved = wiz.shown && wiz.shown !== shown, back = moved && (wiz.detail ? false : steps.indexOf(wiz.shown.split('|')[0]) > wiz.step || wiz.shown.split('|')[1]);
+  wiz.key = key; wiz.shown = shown;
   const kind = hab ? 'Habit' : 'Task';
   const dots = `<div class="wzdots">${steps.map((_, i) => `<i class="${i === wiz.step ? 'on' : i < wiz.step ? 'done' : ''}"></i>`).join('')}</div>`;
   const big = (k, opts, cur) => `<div class="wzlist">${opts.map(([v, l, sub, style]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" ${style || ''} data-act="wz" data-k="${k}" data-v="${esc(String(v))}"><b>${l}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
@@ -1266,7 +1306,7 @@ function wizRender() {
   }
   const skipBtn = skip ? `<button class="ghost" data-act="wz-next">${wiz.ret ? 'Keep as is' : 'Skip'}</button>` : '';
   openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 || wiz.detail ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}<button class="wzx" data-act="wz-close" aria-label="Close">×</button></div>
-    <h3 class="wzq">${q}</h3>${body}<div class="wzfoot">${next}${skipBtn}</div></div>`);
+    <div class="wzstep ${moved ? (back ? 'in-l' : 'in-r') : ''}"><h3 class="wzq">${q}</h3>${body}</div><div class="wzfoot">${next}${skipBtn}</div></div>`);
   const enter = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fn(); } }); };
   enter('#wzname', wizNext); enter('#wzmin', () => act['wz-min']()); enter('#wzcat', () => act['wz-cat-new']()); enter('#wzplace', () => act['wz-place-new']()); enter('#wzthing', () => act['wz-thing-new']());
   (wiz.other ? $('#wzmin') : wiz.newCat ? $('#wzcat') : wiz.newPlace ? $('#wzplace') : null)?.focus();
@@ -1294,6 +1334,7 @@ function openTaskEdit(t) {
   openSheet(`<div class="tedit">
     <p class="kind">${hab ? 'Habit' : 'Task'}</p>
     <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
+    ${hab || t.done ? '' : `<p class="whenplanned ${plannedText(id) ? 'on' : ''}">${plannedText(id) ? 'Planned ' + esc(plannedText(id)) : 'Not planned yet'}</p>`}
     <p class="lbl">Priority ${tip('High: planned before other tasks, earlier in the day, and started in pieces if needed. Low: planned only when there is time left; it may wait for another day. A close deadline raises the priority on its own.')}</p>
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
 
@@ -1845,8 +1886,9 @@ const act = {
     touch(); refreshTaskEdit(t);
   },
   teff({ id, v }) { const t = findTask(id); if (v) t.effort = v; else delete t.effort; touch(); refreshTaskEdit(t); },
-  tfilter({ v }) { taskView().filter = v; save(); render(); },
-  tgroup({ v }) { taskView().group = v; save(); render(); },
+  tfilter({ v }) { taskView().filter = v; save(); if (sheetOpen) closeSheet(); render(); },
+  tgroup({ v }) { taskView().group = v; save(); render(); openTaskView(); },
+  tview() { openTaskView(); },
   tpri({ id, v }) { const t = findTask(id); setPri(t, v); touch(); editing() ? refreshTaskEdit(t) : render(); },
   'tpri-cycle'({ id }) { const t = findTask(id); setPri(t, { normal: 'high', high: 'low', low: 'normal' }[priOf(t)]); touch(); render(); },
   tcat({ id, v }) { const t = findTask(id); t.cat = !v || t.cat === v ? undefined : v; if (!t.cat) delete t.cat; touch(); refreshTaskEdit(t); },

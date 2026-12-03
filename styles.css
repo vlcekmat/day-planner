@@ -528,3 +528,33 @@ main { padding-bottom: calc(96px + var(--safe-b, 0px)); }
 .swatches button i { width: 30px; height: 30px; border-radius: 50%; background: var(--sw); }
 .swatches button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .totoday { display: block; margin: 2px auto 8px; padding: 7px 16px; min-height: 0; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 600; width: auto; }
+/* calmer task list */
+.task .meta .planned { color: var(--accent); font-weight: 600; }
+.task .meta .planned::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 5px; vertical-align: 1px; }
+.fnow { margin: 10px 0 0; }
+.whenplanned { margin: 6px 0 4px; font-size: 14px; color: var(--muted); }
+.whenplanned.on { color: var(--accent); font-weight: 600; }
+.top .iconbtn { margin-left: auto; }
+/* screen transitions */
+@keyframes in-r { from { opacity: 0; transform: translateX(28px); } }
+@keyframes in-l { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes in-up { from { opacity: 0; transform: translateY(10px); } }
+main.in-r { animation: in-r .26s cubic-bezier(.2,.8,.2,1); }
+main.in-l { animation: in-l .26s cubic-bezier(.2,.8,.2,1); }
+main.in-up { animation: in-up .24s cubic-bezier(.2,.8,.2,1); }
+/* sheets: softer spring, dimmer backdrop fades with it */
+#sheet .panel { transition: transform .32s cubic-bezier(.22,1,.36,1); }
+#sheet .backdrop { transition: opacity .28s ease; }
+/* things inside a sheet or a fold appear instead of popping */
+@keyframes fade-in { from { opacity: 0; transform: translateY(4px); } }
+details[open] > :not(summary) { animation: fade-in .2s ease; }
+.wzstep.in-r { animation: in-r .24s cubic-bezier(.2,.8,.2,1); }
+.wzstep.in-l { animation: in-l .24s cubic-bezier(.2,.8,.2,1); }
+button, .chips button, .seg button, #tabs button { transition: background-color .15s, color .15s, border-color .15s, transform .1s; }
+button:active { transform: scale(.97); }
+#tabs button span { transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+#tabs button.on span { transform: translateY(-1px) scale(1.06); }
+.task .meta .planned { font-weight: 500; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
