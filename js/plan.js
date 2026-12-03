@@ -255,6 +255,7 @@ export async function buildPlan(key, progress = () => {}) {
   const dueAt = t => t.due ? U.at(t.due, t.dueTime || st.dayEnd) : Infinity;
   const urgency = t => {
     if (!t.due) return -Infinity;
+    if (t.rush && t.due >= key) return 2; // at risk of missing its deadline: before everything else
     const n = U.daysBetween(key, t.due);
     return n <= 0 ? 1.5 : n === 1 ? 1 : n <= 3 ? 0.75 : -Infinity;
   };
@@ -298,7 +299,7 @@ export async function buildPlan(key, progress = () => {}) {
   const prefTods = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) ? v : [v]; };
   const offDay = t => !!prefDays(t) && !prefDays(t).includes(weekday);
   const waitForPrefDay = t => {
-    if (t.habit || !offDay(t) || t.first) return false;
+    if (t.habit || !offDay(t) || t.first || t.rush) return false;
     for (let i = 1; i <= 6; i++) {
       const k = U.addDays(key, i);
       if (prefDays(t).includes(new Date(U.at(k, '12:00')).getDay())) return !t.due || t.due >= k;
@@ -345,7 +346,7 @@ export async function buildPlan(key, progress = () => {}) {
       }
       if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
-      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
+      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,

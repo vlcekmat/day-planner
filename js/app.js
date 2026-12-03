@@ -79,8 +79,39 @@ const ICONS = {
 const modeIcon = () => '';
 
 // ───────────────────────── planning ─────────────────────────
-let replanAgain = false, aheadP = null, stopAhead = false;
+let replanAgain = false, aheadP = null, stopAhead = false, aheadAgain = false;
 /** Quietly plan the next days (default: a week ahead) so they're ready when you look. */
+/**
+ * Deadlines are a must: how much of each task with a deadline is planned before it (across the planned days)?
+ * Returns the ones that won't make it, or are already late.
+ */
+function deadlineRisks() {
+  const today = U.todayKey(), now = Date.now(), out = [];
+  for (const t of S.tasks) {
+    if (t.done || t.habit || !t.due) continue;
+    const dueAt = U.at(t.due, t.dueTime || S.settings.dayEnd);
+    if (dueAt <= now) { out.push({ t, late: true, missing: t.remaining }); continue; }
+    let planned = 0, known = true;
+    for (let k = today; k <= t.due; k = U.addDays(k, 1)) {
+      const p = S.days[k]?.plan;
+      if (!p) { known = false; break; }
+      for (const b of p.blocks) if (b.type === 'task' && b.taskId === t.id && !b.done && b.end > now && b.end <= dueAt) planned += (b.end - b.start) / MIN;
+    }
+    if (!known) continue; // not all days up to the deadline are planned yet
+    const missing = Math.round(t.remaining - planned);
+    if (missing >= 1) out.push({ t, missing });
+  }
+  return out;
+}
+/** Give tasks that would miss their deadline top priority, then replan the days before it (once). */
+function rushRisky() {
+  let changed = false;
+  for (const { t, late } of deadlineRisks()) if (!late && !t.rush) { t.rush = true; changed = true; }
+  for (const t of S.tasks) if (t.rush && (t.done || !t.due || t.due < U.todayKey())) { delete t.rush; changed = true; }
+  if (!changed) return false;
+  for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
+  save(); return true;
+}
 function planAhead() {
   if (aheadP || planning || !S.settings.onboarded) return;
   aheadP = (async () => {
@@ -94,8 +125,14 @@ function planAhead() {
       saveNow();
       if (curDay === k && view === 'today' && !sheetOpen && !planning) render();
     }
+    // deadline check over the whole week: rush what won't make it and plan again (today too)
+    if (!stopAhead && rushRisky()) { aheadAgain = true; }
   })();
-  aheadP.finally(() => { aheadP = null; stopAhead = false; });
+  aheadP.finally(() => {
+    aheadP = null; stopAhead = false;
+    if (aheadAgain) { aheadAgain = false; replan({ ask: false }); }
+    else if (view === 'today' && !sheetOpen && !planning) render();
+  });
 }
 async function replan({ ask = true } = {}) {
   if (planning) { replanAgain = true; return; } // e.g. switched day while another day was still planning
@@ -241,6 +278,10 @@ function renderToday() {
     main.innerHTML = h; return;
   }
 
+  const risks = deadlineRisks();
+  if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>
+    ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due /, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
+    ${tip('Free up time (skip or move something), make the task shorter, or move the deadline.')}</div>`;
   if (p.wake) h += `<div class="wake">Wake up at <b>${U.fmt(p.wake)}</b> · earlier than usual to get ready</div>`;
   if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
   if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
@@ -714,6 +755,7 @@ function renderTasks() {
   const dueKey = t => t.due ? t.due + (t.dueTime || '99') : '9';
   const sortT = list => tv.group === 'list' ? list : [...list].sort((a, b) => priRank(a) - priRank(b) || dueKey(a).localeCompare(dueKey(b)) || order.get(a.id) - order.get(b.id));
 
+  const atRisk = new Set(deadlineRisks().map(r => r.t.id));
   const row = t => {
     const c = catOf(t), pr = priOf(t);
     const eff = isFun(t) ? '' : effortOf({ ...t, remaining: dailyMin(t) * MIN });
@@ -723,7 +765,7 @@ function renderTasks() {
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
       <button class="chk ${t.done || (t.habit && doneToday(t, t._occ)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}"${t._occ != null ? ` data-occ="${t._occ}"` : ''} aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
-        <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}">${esc(dueText(t))}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
+        <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}${atRisk.has(t.id) ? ' risk' : ''}">${esc(dueText(t))}${atRisk.has(t.id) ? ' · won\'t make it' : ''}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
       ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
   };
   const section = (title, list, color) => list.length ? `<section class="tgroup">
