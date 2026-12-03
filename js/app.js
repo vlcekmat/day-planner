@@ -341,11 +341,12 @@ function animateScreen() {
   else if (prev.week !== sc.week) dir = 0;
   else if (prev.day !== sc.day) dir = sc.day > prev.day ? 1 : -1;
   else if (prev.page !== sc.page) dir = sc.page ? 1 : -1;
-  main.classList.remove('in-l', 'in-r', 'in-up', 'far');
-  void main.offsetWidth; // restart the animation
-  main.classList.add(dir > 0 ? 'in-r' : dir < 0 ? 'in-l' : 'in-up');
-  if (pagedIn) { main.classList.add('far'); pagedIn = false; } // after a swipe the new day keeps the motion going
-  clearTimeout(animateScreen.t); animateScreen.t = setTimeout(() => main.classList.remove('in-l', 'in-r', 'in-up', 'far'), 450);
+  const el = prev.view === sc.view && prev.day !== sc.day && $('#daybody') || main; // another day: the header and week stay put
+  el.classList.remove('in-l', 'in-r', 'in-up', 'far');
+  void el.offsetWidth; // restart the animation
+  el.classList.add(dir > 0 ? 'in-r' : dir < 0 ? 'in-l' : 'in-up');
+  if (pagedIn) { el.classList.add('far'); pagedIn = false; } // after a swipe the new day keeps the motion going
+  clearTimeout(animateScreen.t); animateScreen.t = setTimeout(() => el.classList.remove('in-l', 'in-r', 'in-up', 'far'), 450);
 }
 
 let weekView = false;
@@ -386,6 +387,28 @@ function renderWeek() {
   h += `<div class="wscale"><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>`;
   main.innerHTML = h;
 }
+/** The week the selected day is in, with a marker that slides to the selected day. */
+const weekStart = k => { const wd = (new Date(U.at(k, '12:00')).getDay() + 6) % 7; return U.addDays(k, -wd); };
+let stripFrom = null; // where the marker was: { week, pos }
+function weekStrip() {
+  const w0 = weekStart(curDay), today = U.todayKey();
+  const days = Array.from({ length: 7 }, (_, i) => U.addDays(w0, i));
+  const idx = days.indexOf(curDay);
+  const nm = k => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, { weekday: 'narrow' });
+  return `<div class="wstrip" id="wstrip" data-week="${w0}" data-i="${idx}" style="--i:${idx}"><i class="wcur"></i>${days.map(k => `<button class="${k === today ? 'tday' : ''}${k === curDay ? ' on' : ''}" data-act="goday" data-k="${k}" ${k < today ? 'disabled' : ''}><small>${esc(nm(k))}</small><b>${+k.slice(8)}</b></button>`).join('')}</div>`;
+}
+/** After a redraw, start the marker where it was and let it slide to the new day. */
+function stripSlide() {
+  const el = $('#wstrip'); if (!el) return;
+  const to = +el.dataset.i, week = el.dataset.week, f = stripFrom;
+  stripFrom = { week, pos: to };
+  if (!f) return;
+  const from = f.week === week ? f.pos : f.week < week ? to - 1.2 : to + 1.2; // another week: come in from the side
+  if (from === to) return;
+  el.classList.add('still'); el.style.setProperty('--i', from);
+  void el.offsetWidth;
+  el.classList.remove('still'); el.style.setProperty('--i', to);
+}
 function renderToday() {
   if (weekView) return renderWeek();
   if (curDay < U.todayKey()) curDay = U.todayKey(); // past days aren't shown (e.g. the app stayed open overnight)
@@ -397,7 +420,7 @@ function renderToday() {
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
-  </header>`;
+  </header>${weekStrip()}<div id="daybody">`;
 
   if (!st.onboarded) h += welcomeCard();
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
@@ -409,7 +432,7 @@ function renderToday() {
       <p class="muted">${nEv} event${nEv === 1 ? '' : 's'} in your calendar</p>
       <button class="primary" data-act="replan">Plan ${isToday ? 'my day' : esc(U.dayLabel(curDay).toLowerCase())}</button>
       ${hasFeeds() ? '' : tip('Connect your Apple Calendar in Settings and your events appear here automatically.')}</div>`;
-    main.innerHTML = h; return;
+    main.innerHTML = h + '</div>'; stripSlide(); return;
   }
 
   // one change per row: what, and from when to when
@@ -470,7 +493,7 @@ function renderToday() {
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
   h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}</p>`;
-  main.innerHTML = h;
+  main.innerHTML = h + '</div>'; stripSlide();
   if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
 }
 
@@ -1637,6 +1660,7 @@ const act = {
     if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) replan(); else refreshIfStale(); }
   },
   day({ n }) { curDay = U.addDays(curDay, +n); if (curDay < U.todayKey()) curDay = U.todayKey(); scrollNow = true; render(); refreshIfStale(); },
+  goday({ k }) { curDay = k < U.todayKey() ? U.todayKey() : k; scrollNow = true; render(); refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); weekView = false; scrollNow = true; render(); refreshIfStale(); },
   replan() { // always the whole week: the day you're on first, the rest right after
     for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
@@ -2238,13 +2262,15 @@ addEventListener('pointermove', ev => {
   if (!pager.on) {
     if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { pager = null; return; } // scrolling up or down
     if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
-    pager.on = true; clearTimeout(dragTimer); main.classList.remove('in-l', 'in-r', 'in-up'); main.style.transition = 'none';
+    pager.on = true; clearTimeout(dragTimer); pager.el = $('#daybody') || main; pager.el.classList.remove('in-l', 'in-r', 'in-up', 'far'); pager.el.style.transition = 'none';
+    $('#wstrip')?.classList.add('still');
   }
   ev.preventDefault();
-  const atStart = curDay <= U.todayKey();
+  const atStart = curDay <= U.todayKey(), pg = pager.el;
   pager.dx = dx > 0 && atStart ? dx * 0.25 : dx; // no days before today: it only gives a little
-  main.style.transform = `translateX(${pager.dx}px)`;
-  main.style.opacity = String(1 - Math.min(0.5, Math.abs(pager.dx) / innerWidth));
+  pg.style.transform = `translateX(${pager.dx}px)`;
+  pg.style.opacity = String(1 - Math.min(0.5, Math.abs(pager.dx) / innerWidth));
+  const ws = $('#wstrip'); if (ws) { const p = +ws.dataset.i - pager.dx / innerWidth; ws.style.setProperty('--i', p); stripFrom = { week: ws.dataset.week, pos: p }; }
 }, { passive: false });
 const pagerEnd = () => {
   const g = pager; pager = null;
@@ -2252,14 +2278,17 @@ const pagerEnd = () => {
   dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
   const w = innerWidth, fast = Math.abs(g.dx) > 40 && Math.abs(g.dx) / (Date.now() - g.t0) > 0.45;
   const dir = g.dx < 0 ? 1 : -1, ok = (Math.abs(g.dx) > w * 0.28 || fast) && !(dir < 0 && curDay <= U.todayKey());
+  const pg = g.el, ws = $('#wstrip');
   if (!ok) { // spring back
-    main.style.transition = 'transform .38s cubic-bezier(.22,1,.36,1), opacity .3s ease';
-    main.style.transform = ''; main.style.opacity = ''; setTimeout(() => { main.style.transition = ''; }, 400); return;
+    pg.style.transition = 'transform .38s cubic-bezier(.22,1,.36,1), opacity .3s ease';
+    pg.style.transform = ''; pg.style.opacity = ''; setTimeout(() => { pg.style.transition = ''; }, 400);
+    if (ws) { ws.classList.remove('still'); ws.style.setProperty('--i', ws.dataset.i); stripFrom = { week: ws.dataset.week, pos: +ws.dataset.i }; }
+    return;
   }
-  main.style.transition = 'transform .16s cubic-bezier(.4,0,1,1), opacity .16s linear';
-  main.style.transform = `translateX(${-dir * w * 0.45}px)`; main.style.opacity = '0';
+  pg.style.transition = 'transform .16s cubic-bezier(.4,0,1,1), opacity .16s linear';
+  pg.style.transform = `translateX(${-dir * w * 0.45}px)`; pg.style.opacity = '0';
   setTimeout(() => {
-    main.style.transition = 'none'; main.style.transform = ''; main.style.opacity = '';
+    pg.style.transition = 'none'; pg.style.transform = ''; pg.style.opacity = '';
     pagedIn = true; act.day({ n: dir });
     requestAnimationFrame(() => { main.style.transition = ''; });
   }, 150);
