@@ -106,7 +106,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       if (i < n - 1) { blocks.push({ type: 'break', title: 'Break', start: at, end: at + pause, inTask: t.id }); at += pause; }
     }
     // a longer breather after something demanding
-    const after = effortOf(t) === 'hard' ? Math.max(brk, recoverMin * MIN) : brk;
+    const after = effortOf(t) === 'hard' ? Math.max(brk, recoverMin * MIN) : work < 10 * MIN ? 0 : brk; // quick ones need no break
     occupied.push({ start, end: at + after });
     if (effortOf(t) === 'hard') hardEnds.push(at);
   };

@@ -601,7 +601,9 @@ function renderTasks() {
 }
 
 function durChips(id, cur) {
-  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1200].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}<button class="ghost" data-act="dur-other" data-id="${id}">Other</button></div>`;
+  const preset = [1, 5, 10, 30, 60, 120, 180];
+  const custom = !preset.includes(cur);
+  return `<div class="chips">${preset.map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}<button class="${custom ? 'on' : 'ghost'}" data-act="dur-other" data-id="${id}">${custom ? U.dur(cur) : 'Other'}</button></div>`;
 }
 /** "15h", "1h30", "1.5h", "90", "90m" -> minutes */
 function parseDur(txt) {

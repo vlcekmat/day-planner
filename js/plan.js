@@ -242,11 +242,11 @@ export async function buildPlan(key, progress = () => {}) {
     return Math.min(left, Math.max(per, days ? Math.ceil(left / days / 5) * 5 : 0));
   };
   const tasks = S.tasks
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
+    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 1)
     .map((t, i) => {
       const w = taskWindow(t);
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
-      return { id: t.id, title: t.title, remaining: Math.max(5, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,
+      return { id: t.id, title: t.title, remaining: Math.max(1, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) };
