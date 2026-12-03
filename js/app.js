@@ -23,8 +23,66 @@ function toast(msg, action) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove('show'), action ? 6000 : 3000);
 }
+/** Long single-choice chip rows become a dropdown so they don't take half the screen.
+ *  The chips stay (hidden) and the dropdown just taps the chosen one, so every action works as before.
+ *  Rows where you can pick several (items, days, vehicles...) stay as chips. */
+const MULTI_ACTS = new Set(['ev-bring', 'veh', 'tpref', 'tneed', 'item-at', 'meal-need', 'tduring', 'thwhen', 'edit-task', 'tfilter']);
+function chipsToSelects(root) {
+  for (const box of root.querySelectorAll('.chips:not(.nosel)')) {
+    if (box.dataset.sel) continue;
+    const btns = [...box.children].filter(b => b.tagName === 'BUTTON' && b.dataset.act);
+    if (btns.length !== box.children.length) continue;
+    const acts = new Set(btns.map(b => b.dataset.act));
+    const long = btns.some(b => /\s/.test(b.textContent.trim()) || b.textContent.trim().length > 12);
+    if (acts.size !== 1 || MULTI_ACTS.has([...acts][0]) || !(btns.length >= 5 || (btns.length >= 4 && long))) continue;
+    const on = btns.findIndex(b => b.classList.contains('on'));
+    if (btns.filter(b => b.classList.contains('on')).length > 1) continue;
+    box.dataset.sel = '1'; box.hidden = true;
+    const sel = document.createElement('select'); sel.className = 'chipsel';
+    sel.innerHTML = (on < 0 ? '<option value="" selected disabled>Choose…</option>' : '') + btns.map((b, i) => `<option value="${i}" ${i === on ? 'selected' : ''}>${esc(b.textContent.trim())}</option>`).join('');
+    sel.addEventListener('change', () => btns[+sel.value]?.click());
+    box.after(sel);
+  }
+}
+// ── place lookup: type a place's name or address, see the real matches, tap the one you mean ──
+let lookupT = null, lookupSeq = 0;
+const fmtPlace = r => {
+  const a = r.address || {}, street = [a.road || a.pedestrian || a.footway, a.house_number].filter(Boolean).join(' ');
+  const town = a.city || a.town || a.village || a.municipality || a.suburb || '';
+  const name = r.name && r.name !== a.road ? r.name : '';
+  return { label: name || street || r.display_name.split(',')[0], address: [name, street, town].filter(Boolean).join(', ') || r.display_name };
+};
+async function lookupPlaces(q) {
+  const h = S.geo[String(S.settings.home).toLowerCase().trim()];
+  const bias = h ? `&viewbox=${h.lng - 1},${h.lat + .7},${h.lng + 1},${h.lat - .7}` : '';
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=4${bias}&accept-language=${encodeURIComponent(navigator.language || 'en')}&q=${encodeURIComponent(q)}`);
+  return (await r.json()).map(x => ({ ...fmtPlace(x), lat: +x.lat, lng: +x.lon }));
+}
+function showLookup(inp) {
+  clearTimeout(lookupT);
+  const host = inp.closest('.addr') || inp, q = inp.value.trim();
+  let box = host.nextElementSibling?.classList.contains('lookup') ? host.nextElementSibling : null;
+  if (q.length < 3) { box?.remove(); return; }
+  lookupT = setTimeout(async () => {
+    const seq = ++lookupSeq;
+    let res = [];
+    try { res = await lookupPlaces(q); } catch { return; }
+    if (seq !== lookupSeq || !inp.isConnected) return;
+    if (!box) { box = document.createElement('div'); box.className = 'lookup'; host.after(box); }
+    box.innerHTML = res.length ? `<p class="lbl">Which place do you mean?</p>${res.map((r, i) => `<button type="button" data-i="${i}"><b>${esc(r.label)}</b><small>${esc(r.address)}</small></button>`).join('')}`
+      : '<p class="muted small">No match found. Check the spelling, or add the street and town.</p>';
+    box.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      const r = res[+b.dataset.i];
+      S.geo[r.address.toLowerCase().trim()] = { lat: r.lat, lng: r.lng }; save(); // so travel times use exactly this spot
+      inp.value = r.address; box.remove();
+      host.querySelector('button')?.click(); // confirm right away where there's a Save/Set button
+    }));
+  }, 650);
+}
+document.addEventListener('input', e => { if (e.target.matches?.('[data-lookup]')) showLookup(e.target); });
 function openSheet(html) {
   $('#sheet .body').innerHTML = html;
+  chipsToSelects($('#sheet .body'));
   $('#sheet .panel').scrollTop = 0;
   $('#sheet').classList.add('open');
   sheetOpen = true;
@@ -104,7 +162,14 @@ const ICONS = {
   items: svg('<path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7"/><rect x="4" y="7" width="16" height="14" rx="4"/><path d="M4 13h16M10 13v2.5h4V13"/>'),
   settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
-const modeIcon = () => '';
+const MODE_ICONS = {
+  car: svg('<path d="M5 17H3.5v-4.2L6 7h12l2.5 5.8V17H19"/><path d="M3.5 12.8h17"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>'),
+  transit: svg('<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 6.5h6M8.5 21l1-3M15.5 21l-1-3"/><path d="M8.5 14.5h.01M15.5 14.5h.01" stroke-width="2.6"/>'),
+  walk: svg('<circle cx="13" cy="4.5" r="1.8"/><path d="M9.5 21l2.8-6.2 2.7 2.7V21"/><path d="M7 12.5l2.6-4.2 4.2 1.2 2.2 3.5"/><path d="M12.3 14.8l-.9-5"/>'),
+  bike: svg('<circle cx="6" cy="16" r="3.5"/><circle cx="18" cy="16" r="3.5"/><path d="M6 16l4-7h5l3 7M10 9l4 7M13.5 6h2.5"/>'),
+  park: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M10 16.5v-9h3a2.6 2.6 0 0 1 0 5.2h-3"/>'),
+};
+const modeIcon = m => MODE_ICONS[m === 'best' ? 'transit' : m] || MODE_ICONS.transit;
 
 // ───────────────────────── planning ─────────────────────────
 let replanAgain = false, aheadP = null, stopAhead = false, aheadAgain = false;
@@ -326,6 +391,7 @@ function render() {
   if (!tb) { tb = document.createElement('button'); tb.id = 'todaybtn'; tb.dataset.act = 'goto-today'; tb.innerHTML = '<span>‹</span>Today'; document.body.appendChild(tb); }
   tb.classList.toggle('show', view === 'today' && !weekView && curDay !== U.todayKey());
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
+  chipsToSelects(main);
   animateScreen();
 }
 
@@ -395,16 +461,16 @@ function weekStrip() {
   const days = Array.from({ length: 7 }, (_, i) => U.addDays(w0, i));
   const idx = days.indexOf(curDay);
   const nm = k => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, { weekday: 'narrow' });
-  return `<div class="wstrip" id="wstrip" data-week="${w0}" data-i="${idx}" style="--i:${idx}"><i class="wcur"></i>${days.map(k => `<button class="${k === today ? 'tday' : ''}${k === curDay ? ' on' : ''}" data-act="goday" data-k="${k}" ${k < today ? 'disabled' : ''}><small>${esc(nm(k))}</small><b>${+k.slice(8)}</b></button>`).join('')}</div>`;
+  return `<div class="stripbar"><div class="wstrip" id="wstrip" data-week="${w0}" data-i="${idx}" style="--i:${idx}"><i class="wcur"></i>${days.map(k => `<button class="${k === today ? 'tday' : ''}${k === curDay ? ' on' : ''}" data-act="goday" data-k="${k}" ${k < today ? 'disabled' : ''}><small>${esc(nm(k))}</small><b>${+k.slice(8)}</b></button>`).join('')}</div></div>`;
 }
 /** Draw the day but keep the week strip itself: replacing it would cut the marker's slide short
  *  (the plan redraws several times while a new day loads). */
 function paintDay(h) {
-  const i = h.indexOf('<div class="wstrip"'), j = h.indexOf('<div id="daybody">');
+  const i = h.indexOf('<div class="stripbar"'), j = h.indexOf('<div id="daybody">');
   const old = $('#wstrip'), head = main.querySelector(':scope > header.top'), body = $('#daybody');
-  const tmp = document.createElement('div'); tmp.innerHTML = h.slice(i, j); const nw = tmp.firstElementChild;
-  if (i < 0 || j < 0 || !nw || !old || !head || !body || old.parentElement !== main || old.dataset.week !== nw.dataset.week) {
-    main.innerHTML = h + '</div>'; stripSlide(); return;
+  const tmp = document.createElement('div'); tmp.innerHTML = h.slice(i, j); const nw = tmp.querySelector('.wstrip');
+  if (i < 0 || j < 0 || !nw || !old || !head || !body || old.parentElement?.parentElement !== main || old.dataset.week !== nw.dataset.week) {
+    main.innerHTML = h + '</div>'; stripSlide(); chipsToSelects(main); pinHeight(); return;
   }
   head.outerHTML = h.slice(0, i);
   const nb = nw.querySelectorAll('button');
@@ -412,7 +478,10 @@ function paintDay(h) {
   old.dataset.i = nw.dataset.i; old.classList.remove('still'); old.style.setProperty('--i', nw.dataset.i); // slides on from wherever it is
   stripFrom = { week: old.dataset.week, pos: +nw.dataset.i };
   body.outerHTML = h.slice(j) + '</div>';
+  chipsToSelects(main); pinHeight();
 }
+/** The week strip sticks right under the header, whatever the header's height. */
+function pinHeight() { const hd = main.querySelector(':scope > header.top'); if (hd) main.style.setProperty('--headh', hd.offsetHeight + 'px'); }
 /** After a redraw, start the marker where it was and let it slide to the new day. */
 function stripSlide() {
   const el = $('#wstrip'); if (!el) return;
@@ -554,7 +623,7 @@ function blockRow(b, now, host = false) {
   const fixed = (b.type === 'task' || b.type === 'meal') ? isFixed(b) : !!(fe2?.movedFrom || fe2?.edit?.start != null);
   return `<div class="row ${b.type}${fixed ? ' fixed' : ''}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}"${tint} data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
     <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
-    <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${cur && !b.done && !b.skip ? `<b class="nowtag">Now · ${U.dur(Math.max(1, Math.ceil((b.end - now) / MIN)))} left</b>` : ''}${sub}</div>${cur && !b.done && !b.skip ? `<i class="nowbar" style="--p:${Math.round((now - b.start) / (b.end - b.start) * 100)}%"></i>` : ''}</div>${chk}</div>`;
+    <div class="card" style="min-height:${hgt}px"><div class="t">${b.type === 'travel' ? `<i class="mi">${modeIcon(b.steps?.length && b.steps.every(x => x.type === 'walk') ? 'walk' : b.mode)}</i>` : ''}${esc(b.title)}</div><div class="s">${cur && !b.done && !b.skip ? `<b class="nowtag">Now · ${U.dur(Math.max(1, Math.ceil((b.end - now) / MIN)))} left</b>` : ''}${sub}</div>${cur && !b.done && !b.skip ? `<i class="nowbar" style="--p:${Math.round((now - b.start) / (b.end - b.start) * 100)}%"></i>` : ''}</div>${chk}</div>`;
 }
 
 function savedPlaces() {
@@ -577,7 +646,7 @@ function placePicker(ctx, { remember = true, prefill = '', yes = false, ev = nul
   if (!has('online')) chips.push(['online', 'Online / no travel']);
   savedPlaces().forEach((p, i) => { if (!has('addr', p.address)) chips.push(['saved:' + i, (p.label || p.address).slice(0, 28)]); });
   return `<div class="chips">${chips.map(([v, l]) => `<button data-act="place" data-ctx="${ctx}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" placeholder="Type an address…" value="${esc(prefill)}" id="addr-${ctx}" autocomplete="street-address" enterkeyhint="done"><button data-act="place" data-ctx="${ctx}" data-v="addr">Save</button></div>
+    <div class="addr"><input type="text" placeholder="Name of the place or its address" value="${esc(prefill)}" id="addr-${ctx}" autocomplete="off" enterkeyhint="search" data-lookup><button data-act="place" data-ctx="${ctx}" data-v="addr">Save</button></div>
     ${remember ? `<label class="rem"><input type="checkbox" id="rem-${ctx}" ${opts.length ? '' : 'checked'}> Add as a possible place for “${esc(ev?.title || 'this event')}”</label>` : ''}`;
 }
 
@@ -723,7 +792,7 @@ function openMove(kind, id) {
     ${ev?.edit ? `<button data-act="ev-reset" data-id="${id}">Back to the calendar's time</button>` : ''}`);
 }
 
-const stepList = steps => `<ol class="route">${(steps || []).map(st => `<li class="st-${st.type}">${esc(st.text)}</li>`).join('')}</ol>`;
+const stepList = steps => `<ol class="route">${(steps || []).map(st => `<li class="st-${st.type}"><i class="mi">${modeIcon(st.type)}</i><span>${esc(st.text)}</span></li>`).join('')}</ol>`;
 
 /** Extra time on a trip to an event: arrive earlier, just to be sure. */
 function pillowPick(b) {
@@ -736,7 +805,7 @@ function pillowPick(b) {
 function openTravel(b) {
   const d = getDay(curDay), pref = legPref(d.legModes[b.leg]);
   const veh = pref.vehicles || [];
-  const optBtn = (o, i) => `<button class="opt ${o.mode === b.mode && (o.via?.address || '') === (b.via?.address || '') ? 'on' : ''}" data-act="pick-opt" data-id="${b.id}" data-i="${i}">
+  const optBtn = (o, i) => `<button class="opt ${o.mode === b.mode && (o.via?.address || '') === (b.via?.address || '') ? 'on' : ''}" data-act="pick-opt" data-id="${b.id}" data-i="${i}"><i class="mi">${modeIcon(o.mode)}</i>
       <b>${MODE_LABEL[o.mode]}${o.via ? ` via ${esc(o.via.name || o.via.address)}` : ''}</b>
       <span>Leave ${U.fmt(o.leave)}, arrive ${U.fmt(o.arrive)} · ${U.dur((o.arrive - o.leave) / MIN)}</span><small>${esc(o.summary || '')}</small></button>`;
   const nav = b.via
@@ -1298,7 +1367,7 @@ function wizRender() {
     q = 'Where can you do it?';
     const cur = t.where?.key || '', custom = cur && cur !== 'home' && !knownPlaces().some(p => p.key === cur) ? [[cur, esc(t.where.label)]] : [];
     body = big('where', [['', 'Anywhere'], ['home', 'At home'], ...knownPlaces().slice(0, 5).map(pl => [pl.key, esc(pl.label)]), ...custom, ['new', '+ Another place']], cur)
-      + (wiz.newPlace ? `<div class="addr"><input type="text" id="wzplace" placeholder="Place or address"><button data-act="wz-place-new" data-needs="#wzplace">Set</button></div>` : '');
+      + (wiz.newPlace ? `<div class="addr"><input type="text" id="wzplace" placeholder="Name of the place or its address" data-lookup autocomplete="off"><button data-act="wz-place-new" data-needs="#wzplace">Set</button></div>` : '');
   } else if (key === 'prio') {
     q = 'How important is it?';
     body = big('prio', [['high', 'High', 'Planned first, as early as possible'], ['normal', 'Normal', ''], ['low', 'Low', 'Only when there is time left']], priOf(t));
@@ -1439,7 +1508,7 @@ function openTaskEdit(t) {
       ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
       <p class="lbl">Where ${tip("A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.")}</p>
       <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
-      <div class="addr"><input type="text" id="tplace" placeholder="Other place or address"><button data-act="twhere-new" data-id="${id}">Set</button></div>
+      <div class="addr"><input type="text" id="tplace" placeholder="Name of the place or its address" data-lookup autocomplete="off"><button data-act="twhere-new" data-id="${id}">Set</button></div>
       <p class="lbl">Items needed</p>
       <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
       <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${id}">Add</button></div>
@@ -1499,7 +1568,7 @@ function openItem(i) {
     <input type="text" class="ttl-in" id="iname" data-i="${i}" value="${esc(th.name)}" placeholder="Item name">
     <section><p class="lbl">Kept at ${tip('Where the item normally is. Tasks needing it can be done there.')}</p>
     <div class="chips">${places.map(p => `<button class="${at.includes(p.key) ? 'on' : ''}" data-act="item-at" data-i="${i}" data-k="${esc(p.key)}" data-l="${esc(p.label)}">${esc(p.label)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" id="iplace" placeholder="Other place or address"><button data-act="item-at-new" data-i="${i}">Add</button></div></section>
+    <div class="addr"><input type="text" id="iplace" placeholder="Name of the place or its address" data-lookup autocomplete="off"><button data-act="item-at-new" data-i="${i}">Add</button></div></section>
     ${at.includes('home') ? `<section><p class="lbl">Taking it with you</p>
     <div class="seg">${[['take', 'I can take it'], ['stay', 'Stays at home']].map(([v, l]) => `<button class="${(v === 'stay') === !!th.fixed ? 'on' : ''}" data-act="item-take" data-i="${i}" data-v="${v}">${l}</button>`).join('')}</div>
     ${th.fixed ? '' : `<label class="tog">Always with me ${tip("Counted as with you every day. Otherwise the planner asks when it matters and reminds you to pack it.")}<input type="checkbox" data-act="item-usually" data-i="${i}" ${th.usually ? 'checked' : ''}></label>`}</section>` : ''}
@@ -1680,7 +1749,7 @@ function openAddEvent() {
   openSheet(`<h3>Add event · ${U.dayLabel(curDay)}</h3>
     <input type="text" id="evt" placeholder="What?">
     <div class="two"><label>Start<input type="time" id="evs" value="${hm(now)}"></label><label>End<input type="time" id="eve" value="${hm(new Date(+now + 3600e3))}"></label></div>
-    <input type="text" id="evl" placeholder="Where? (address, or leave empty)">
+    <input type="text" id="evl" placeholder="Where? name of the place or its address (optional)" data-lookup autocomplete="off">
     <button class="primary" data-act="ev-save">Add & replan</button>`);
   setTimeout(() => $('#evt')?.focus(), 300);
 }
@@ -2005,7 +2074,7 @@ const act = {
       <label>From<input type="time" id="mvt" value="${U.pad(t.getHours())}:${U.pad(t.getMinutes())}"></label>
       <p class="lbl">Where?</p>
       <div class="chips">${places.map(p => `<button data-act="move-save" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
-      <div class="addr"><input type="text" id="mva" placeholder="Other address"><button data-act="move-save" data-k="new">Save</button></div>`);
+      <div class="addr"><input type="text" id="mva" placeholder="Name of the place or its address" data-lookup autocomplete="off"><button data-act="move-save" data-k="new">Save</button></div>`);
   },
   'move-save'({ k, l, a }) {
     const start = U.at(curDay, $('#mvt').value || '12:00');

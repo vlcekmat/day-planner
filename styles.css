@@ -353,7 +353,8 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .daymark::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 button:disabled, button[disabled] { opacity: .4; pointer-events: none; }
 /* native feel: no rubber-band bounce of the whole app, no sideways drift */
-html, body { overscroll-behavior: none; overflow-x: hidden; }
+html { overscroll-behavior: none; overflow-x: hidden; }
+body { overscroll-behavior: none; overflow-x: clip; } /* clip, not hidden: hidden would make body a scroll box and break the sticky header */
 #sheet .panel, .tedit, #tipbox { overscroll-behavior: contain; }
 body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
 button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user-select: none; user-select: none; }
@@ -618,3 +619,33 @@ main.pager { touch-action: pan-y; }
 input[type=file][hidden], .setpage label > input[type=file] { display: none !important; }
 .setpage .two > button, .setpage .two > .btn { display: flex; align-items: center; justify-content: center; height: 50px; padding: 0 10px; margin: 0; }
 .setpage.bare > .muted:only-child, .setpage.bare > p.muted { text-align: center; margin-top: 30px; }
+select.chipsel { display: block; width: 100%; margin: 6px 0 4px; height: 46px; }
+/* place lookup results */
+.lookup { margin: 6px 0 10px; animation: fade-in .25s cubic-bezier(.22,1,.36,1); }
+.lookup .lbl { margin: 4px 0 6px; }
+.lookup button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin: 0 0 6px; padding: 10px 14px; text-align: left; border-radius: 12px; }
+.lookup button b { font-size: 15px; }
+.lookup button small { color: var(--muted); font-size: 13px; }
+/* trips: a mode icon instead of dots on a line */
+.mi { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; font-style: normal;
+  background: color-mix(in srgb, var(--travel) 20%, transparent); color: var(--travel); }
+.mi svg { width: 19px; height: 19px; }
+.row.travel .t { display: flex; align-items: center; gap: 10px; }
+.row.travel .t .mi { width: 28px; height: 28px; }
+.row.travel .s { padding-left: 38px; }
+ol.route { list-style: none; padding: 0; margin: 10px 0; border: 0; display: flex; flex-direction: column; gap: 8px; }
+ol.route li { display: flex; align-items: center; gap: 12px; padding: 0; font-size: 14px; line-height: 1.35; }
+ol.route li::before { content: none; }
+ol.route li.st-car .mi { background: color-mix(in srgb, var(--event) 20%, transparent); color: var(--event); }
+ol.route li.st-transit .mi { background: color-mix(in srgb, var(--task) 22%, transparent); color: var(--task); }
+ol.route li.st-walk .mi, ol.route li.st-park .mi { background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); }
+ol.route li.st-walk, ol.route li.st-park { color: var(--muted); }
+.opt:has(> .mi) { display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; align-items: center; }
+.opt > .mi { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
+.opt > :not(.mi) { grid-column: 2; }
+/* plan: header and week strip stay pinned; only the day scrolls */
+.stripbar { position: sticky; top: var(--headh, 64px); z-index: 4; margin: 0 -14px; padding: 0 14px 10px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.stripbar .wstrip { margin: 0; }
+#daybody { padding-top: 4px; }
+.top, .stripbar { background: color-mix(in srgb, var(--bg) 97%, transparent); }
