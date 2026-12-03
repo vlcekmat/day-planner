@@ -314,7 +314,7 @@ const PT = Object.entries({
   'Undo the move (back to {})': 'Vrátit přesun (zpět na {1})', 'Back to calendar version ({})': 'Zpět na verzi z kalendáře ({1})',
   'Possible places for “{}” (I ask each day)': 'Možná místa pro „{1}“ (ptám se každý den)', 'Possible places for “{}”': 'Možná místa pro „{1}“',
   'Move “{}”': 'Přesunout „{1}“', 'Arrive this much earlier. On top of your usual {} min for every trip (Settings).': 'Dorazíte o tolik dřív. Navíc k obvyklým {1} min u každé cesty (Nastavení).',
-  '{}× daily': '{1}× denně', 'only after {}': 'jen po: {1}', 'only before {}': 'jen před: {1}', 'ideally after {}': 'ideálně po: {1}', 'only at {}': 'jen v: {1}', 'ideally at {}': 'ideálně v: {1}',
+  '{}× daily': '{1}× denně', 'today {}': 'dnes {1}', 'after waking up': 'po probuzení', 'before bed': 'před spaním', 'arriving home': 'po příchodu domů', 'weekdays': 'pracovní dny', 'weekends': 'víkendy', 'only after {}': 'jen po: {1}', 'only before {}': 'jen před: {1}', 'ideally after {}': 'ideálně po: {1}', 'only at {}': 'jen v: {1}', 'ideally at {}': 'ideálně v: {1}',
   'New item “{}” added, see Items': 'Nová věc „{1}“ přidána, najdete ji ve Věcech', '{}/day': '{1}/den', 'waiting: {}': 'čeká se: {1}',
   'pieces of {}+ min': 'části od {1}+ min', '{} is a lot. How should it be done?': '{1} je hodně. Jak to udělat?',
   'They stay at {}.': 'Zůstávají tady: {1}.', 'It stays at {}.': 'Zůstává tady: {1}.', 'Do it at {}': 'Udělat to tady: {1}',
