@@ -56,6 +56,7 @@ document.addEventListener('input', e => {
   for (const b of document.querySelectorAll('button[data-needs]')) { const i = needsFor(b); if (i === e.target) b.disabled = !i.value.trim(); }
 });
 new MutationObserver(() => { tidyLabels(); syncNeeds(); }).observe(document.body, { childList: true, subtree: true });
+const keepScroll = fn => { const y = scrollY; fn(); scrollTo(0, y); };
 function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
 const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
@@ -859,6 +860,7 @@ function itemUses(th) {
   const names = eventTitles();
   const evs = Object.entries(S.eventRules || {}).filter(([, r]) => r.bring?.includes(th.id)).map(([k]) => k.replace(/^title:/, ''))
     .map(k => names.find(x => U.norm(x) === k) || k.charAt(0).toUpperCase() + k.slice(1));
+  for (const m of MEALS) if (S.settings.meals[m.k]?.needs?.includes(th.id)) evs.push(m.name);
   return { tasks, evs };
 }
 function renderItems() {
@@ -896,6 +898,21 @@ function openItem(i) {
     <div class="tfoot"><button class="danger" data-act="item-del" data-i="${i}">Delete</button><button class="primary" data-act="item-done">Done</button></div>
   </div>`);
 }
+
+/** Where a meal happens (preferred or required) and what it needs, folded away under one line. */
+function mealMore(k, c) {
+  const things = S.settings.things || [];
+  const places = [{ key: 'home', label: 'Home', address: S.settings.home }, ...knownPlaces()];
+  const sum = [c.where ? (c.whereMust ? 'only at ' : 'ideally at ') + c.where.label : '', ...(c.needs || []).map(id => things.find(t => t.id === id)?.name).filter(Boolean)].filter(Boolean).join(' · ');
+  return `<details class="mealmore" ${mealOpen === k ? 'open' : ''} data-meal="${k}"><summary>${sum ? esc(sum) : 'Place and items'}</summary>
+    <p class="lbl">Where</p>
+    <div class="chips">${[{ key: '', label: 'Anywhere' }, ...places].map(p => `<button class="${(c.where?.key || '') === p.key ? 'on' : ''}" data-act="meal-where" data-k="${k}" data-p="${esc(p.key)}">${esc(p.label)}</button>`).join('')}</div>
+    ${c.where ? `<div class="seg">${[['', 'Preferred'], ['1', 'Required']].map(([v, l]) => `<button class="${!!c.whereMust === !!v ? 'on' : ''}" data-act="meal-must" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
+    <p class="lbl">Items needed ${tip('E.g. a lunch box. Planned where the item is, or you get a reminder to bring it.')}</p>
+    <div class="chips">${things.map(t => `<button class="${c.needs?.includes(t.id) ? 'on' : ''}" data-act="meal-need" data-k="${k}" data-id="${t.id}">${esc(t.name)}</button>`).join('') || '<span class="muted small">Add items in the Items tab</span>'}</div>
+  </details>`;
+}
+let mealOpen = null;
 
 // ───────────────────────── settings ─────────────────────────
 function renderSettings() {
@@ -960,7 +977,7 @@ function renderSettings() {
   <section><h4>Meals</h4>
     ${MEALS.map(m => { const c = st.meals[m.k]; return `<div class="meal">
       <label class="tog"><b>${m.name}</b><input type="checkbox" data-bind="settings.meals.${m.k}.on" ${c.on ? 'checked' : ''}></label>
-      <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div></div>`; }).join('')}
+      <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div>${mealMore(m.k, c)}</div>`; }).join('')}
   </section>
 
   <section><h4>Remembered places</h4>
@@ -1179,6 +1196,19 @@ const act = {
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  'meal-where'({ k, p }) {
+    const c = S.settings.meals[k]; mealOpen = k;
+    if (!p) { delete c.where; delete c.whereMust; }
+    else { const pl = p === 'home' ? { key: 'home', label: 'Home' } : knownPlaces().find(x => x.key === p); if (pl) c.where = { key: pl.key, label: pl.label }; }
+    touch(); keepScroll(render);
+  },
+  'meal-must'({ k, v }) { const c = S.settings.meals[k]; c.whereMust = !!v; mealOpen = k; touch(); keepScroll(render); },
+  'meal-need'({ k, id }) {
+    const c = S.settings.meals[k], n = c.needs || [];
+    c.needs = n.includes(id) ? n.filter(x => x !== id) : [...n, id];
+    if (!c.needs.length) delete c.needs;
+    mealOpen = k; touch(); keepScroll(render);
+  },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
   thwhen({ id, v }) { const t = findTask(id); t.habit = { ...(t.habit || {}), when: v || undefined }; if (v !== 'after') delete t.habit.after; touch(); refreshTaskEdit(t); },
   tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },

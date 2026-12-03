@@ -73,15 +73,19 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   for (const m of meals) {
     const ws = Math.max(m.winStart, planStart);
     let best = null;
-    for (const g of gaps('meal')) {
+    // a place you must eat at, and things you need for it (e.g. lunch box): only where that works
+    let gs = gaps('meal');
+    if (m.must || m.needs?.length) gs = splitByZones(gs, zones).filter(g => canDoAt({ where: m.must ? m.where : undefined, needs: m.needs }, g.place, carried, thingAt));
+    else if (m.where) gs = splitByZones(gs, zones);
+    for (const g of gs) {
       const s0 = Math.max(g.start, ws), e0 = Math.min(g.end, m.winEnd);
       const len = Math.min(m.dur, e0 - s0);
       if (len < Math.min(m.dur, 15 * MIN)) continue;
       const s = up5(clamp(m.pref, s0, e0 - len)) > e0 - len ? s0 : up5(clamp(m.pref, s0, e0 - len));
-      const score = Math.abs(s - m.pref) + (m.dur - len) * 10;
+      const score = Math.abs(s - m.pref) + (m.dur - len) * 10 + (m.where && g.place !== undefined && g.place !== m.where ? 60 * MIN : 0); // preferred place
       if (!best || score < best.score) best = { s, len, score };
     }
-    if (!best) { warnings.push(`No free time for ${m.name.toLowerCase()} in its window`); continue; }
+    if (!best) { warnings.push(m.must || m.needs?.length ? `No time for ${m.name.toLowerCase()} where you can have it` : `No free time for ${m.name.toLowerCase()} in its window`); continue; }
     const b = { type: 'meal', meal: m.key, title: m.name, start: best.s, end: best.s + best.len };
     blocks.push(b); occupied.push(b);
   }

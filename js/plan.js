@@ -229,7 +229,7 @@ export async function buildPlan(key, progress = () => {}) {
     if (isToday && now > winEnd) { if (now < winEnd + 90 * MIN) winEnd = planStart + 60 * MIN; else continue; }
     let pref = U.at(key, c.at);
     if (m.k === 'breakfast' && ready && pref < ready.end && pref + c.dur * MIN > ready.start - 60 * MIN) pref = Math.max(pref, ready.start); // eat while getting ready
-    meals.push({ key: m.k, name: m.name, winStart, winEnd, pref, dur: c.dur * MIN });
+    meals.push({ key: m.k, name: m.name, winStart, winEnd, pref, dur: c.dur * MIN, where: c.where?.key, must: !!(c.where && c.whereMust), needs: c.needs || [] });
   }
 
   // no free time for a meal? ask whether it's fine to eat during an event in its window
@@ -335,14 +335,15 @@ export async function buildPlan(key, progress = () => {}) {
   const portable = th => !th.fixed && keptAt(th).includes('home'); // you can only pack what's at home
   const thingAt = Object.fromEntries(things.map(th => [th.id, keptAt(th)]));
   const evNeeds = e => (S.eventRules?.[titleKey(e)]?.bring || []).filter(id => things.some(th => th.id === id && portable(th)));
-  const packed = new Set(active.filter(e => e.end > planStart).flatMap(evNeeds));
+  const packed = new Set([...active.filter(e => e.end > planStart).flatMap(evNeeds),
+    ...meals.flatMap(m => m.needs).filter(id => things.some(th => th.id === id && portable(th)))]); // a meal's things get packed too
   const carried = new Set(things.filter(th => portable(th) && (packed.has(th.id) || (d.carry[th.id] ?? th.usually))).map(th => th.id));
   const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs, ...(ready ? [ready] : [])];
   const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
     .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
   if (awayFree >= 30 * MIN) for (const th of things) {
     if (!portable(th) || th.usually || th.id in d.carry || packed.has(th.id)) continue;
-    if (tasks.some(t => t.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
+    if (tasks.some(t => t.needs.includes(th.id)) || meals.some(m => m.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
   }
   for (const t of S.tasks) delete t.first;
   // "after a task" habits only when such a task is planned today; morning habits fit into getting ready
@@ -505,7 +506,7 @@ export async function buildPlan(key, progress = () => {}) {
   for (const b of [...res.blocks, ...evBlocks.filter(e => !e.skip && e.end > planStart)]) {
     const t = b.taskId && S.tasks.find(x => x.id === b.taskId);
     const ev = b.type === 'event' && active.find(e => e.id === b.ev);
-    const ids = ev ? evNeeds(ev) : t?.needs || [];
+    const ids = ev ? evNeeds(ev) : b.type === 'meal' ? (st.meals[b.meal]?.needs || []) : t?.needs || [];
     if (ev && ids.length) b.bring = ids.map(id => things.find(th => th.id === id).name);
     const place = b.errand ? (S.tasks.find(x => x.id === b.taskId)?.where?.key || 'away') : zones.find(z => z.start <= b.start && b.start < z.end)?.place;
     if (!place || place === 'home') continue;

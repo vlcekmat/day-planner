@@ -336,3 +336,14 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .daymark span { width: 50px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--text); }
 .daymark::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 button:disabled, button[disabled] { opacity: .4; pointer-events: none; }
+/* native feel: no rubber-band bounce of the whole app, no sideways drift */
+html, body { overscroll-behavior: none; overflow-x: hidden; }
+#sheet .panel, .tedit, #tipbox { overscroll-behavior: contain; }
+body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user-select: none; user-select: none; }
+.mealmore { margin-top: 6px; }
+.mealmore summary { font-size: 13px; color: var(--accent); cursor: pointer; padding: 4px 0; list-style: none; }
+.mealmore summary::-webkit-details-marker { display: none; }
+.mealmore summary::before { content: '›'; display: inline-block; width: 14px; transition: transform .15s; }
+.mealmore[open] summary::before { transform: rotate(90deg); }
+.mealmore .seg { margin-top: 6px; }
