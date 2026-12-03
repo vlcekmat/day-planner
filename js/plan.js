@@ -271,7 +271,7 @@ export async function buildPlan(key, progress = () => {}) {
   const blockedToday = t => {
     const b = t.block; if (!b) return false;
     if (b.kind === 'manual') return true;
-    if (b.kind === 'until') return !!b.until && b.until > key;
+    if (b.kind === 'until') return (b.until || today) > key; // only a time: from that time today
     return false;
   };
   // preferences: only on some days of the week, before/after a certain event
@@ -288,7 +288,7 @@ export async function buildPlan(key, progress = () => {}) {
         if (t.evRel.when === 'after') w.winStart = Math.max(w.winStart, Math.min(...em.map(e => effEnd[e.id] ?? e.end)));
         else w.winEnd = Math.min(w.winEnd, Math.max(...em.map(e => e.start)));
       }
-      if (t.block?.kind === 'until' && t.block.until === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
+      if (t.block?.kind === 'until' && (t.block.until || today) === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
       const dep = t.block?.kind === 'task' ? S.tasks.find(x => x.id === t.block.task) : null;
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
       return { id: t.id, title: t.title, remaining: Math.max(1, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,

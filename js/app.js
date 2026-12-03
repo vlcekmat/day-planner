@@ -615,7 +615,7 @@ function parseDay(w) {
 function blockedNow(t) {
   const b = t.block; if (!b) return false;
   if (b.kind === 'manual') return true;
-  if (b.kind === 'until') return !!b.until && U.at(b.until, b.untilTime || '00:00') > Date.now();
+  if (b.kind === 'until') return U.at(b.until || U.todayKey(), b.untilTime || '00:00') > Date.now();
   if (b.kind === 'task') { const d = findTask(b.task); return !!d && !d.done; }
   return false;
 }
@@ -1362,6 +1362,7 @@ function onBind(e) {
     const t = findTask(el.dataset.id); if (!t?.block) return;
     const k = { tbnote: 'note', tbuntil: 'until', tbtime: 'untilTime', tbtask: 'task' }[el.id];
     if (el.value) t.block[k] = el.value; else delete t.block[k];
+    if (k === 'untilTime' && el.value && !t.block.until) t.block.until = U.todayKey();
     touch(); return;
   }
   if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
