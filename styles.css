@@ -300,3 +300,22 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .row.ready .t { color: var(--muted); }
 .chips.days button { min-width: 42px; padding: 8px 0; text-align: center; }
 .tedit #tevtitle { width: 100%; margin-top: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+
+/* items */
+.items { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.item { display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--panel); border-radius: 14px; box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+.item .ic { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); flex: none; }
+.item .ic svg { width: 22px; height: 22px; }
+.item .ib { flex: 1; min-width: 0; }
+.item .ib b { display: block; font-weight: 600; }
+.item .ib small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.item .tags i { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.item .tags i.loc { background: var(--accent-soft); color: var(--accent); }
+.item .tags i.on { background: var(--meal-bg); color: var(--meal); }
+.addbar input#newitem { flex: 1; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--panel); }
+#tabs button span svg { width: 24px; height: 24px; }
+/* side-by-side fields: inputs line up at the bottom even if one label wraps */
+.two > label, .times > label { display: flex; flex-direction: column; justify-content: flex-end; margin-top: 10px; margin-bottom: 10px; }
+.two > label > input, .two > label > select, .times > label > input, .times > label > select { margin-top: 4px; }
+.two > label > .lt .tip, .times > label > .lt .tip { vertical-align: -3px; margin-left: 4px; }
+.two > label > input, .two > label > select { box-sizing: border-box; height: 44px; }

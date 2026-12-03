@@ -29,6 +29,17 @@ function openSheet(html) {
   $('#sheet').classList.add('open');
   sheetOpen = true;
 }
+/** Side-by-side fields: keep a label's text and its "?" together, above the input. */
+function tidyLabels(root = document) {
+  for (const l of root.querySelectorAll('.two > label, .times > label')) {
+    if (l.querySelector(':scope > .lt')) continue;
+    const head = [...l.childNodes].filter(n => !(n.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName)));
+    if (!head.length) continue;
+    const span = document.createElement('span'); span.className = 'lt';
+    l.insertBefore(span, l.firstChild); head.forEach(n => span.appendChild(n));
+  }
+}
+new MutationObserver(() => tidyLabels()).observe(document.body, { childList: true, subtree: true });
 function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
 const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
@@ -44,6 +55,7 @@ const svg = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" st
 const ICONS = {
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   tasks: svg('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12l1.5 1.5 2.5-3M3.5 17.5l1.5 1.5 2.5-3"/>'),
+  items: svg('<path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7"/><rect x="4" y="7" width="16" height="14" rx="4"/><path d="M4 13h16M10 13v2.5h4V13"/>'),
   settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
 const modeIcon = () => '';
@@ -177,10 +189,10 @@ function handleHash() {
 // ───────────────────────── views ─────────────────────────
 function render() {
   const n = S.tasks.filter(t => !t.done).length;
-  $('#tabs').innerHTML = [['today', ICONS.today, 'Today'], ['tasks', ICONS.tasks, 'Tasks'], ['settings', ICONS.settings, 'Settings']]
+  $('#tabs').innerHTML = [['today', ICONS.today, 'Today'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view !== 'today';
-  if (view === 'today') renderToday(); else if (view === 'tasks') renderTasks(); else renderSettings();
+  if (view === 'today') renderToday(); else if (view === 'tasks') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
 }
 
 function renderToday() {
@@ -767,11 +779,59 @@ function openTaskEdit(t) {
     <div class="addr"><input type="text" id="tplace" placeholder="Other place or address"><button data-act="twhere-new" data-id="${id}">Set</button></div>
 </section>
 
-    <section><p class="lbl">Things needed</p>
+    <section><p class="lbl">Items needed</p>
     <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
     <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${id}">Add</button></div></section>
 
     <div class="tfoot"><button class="danger" data-act="tdel" data-id="${id}">Delete</button><button class="primary" data-act="tsave" data-id="${id}">Done</button></div>
+  </div>`);
+}
+
+
+// ───────────────────────── items ─────────────────────────
+const keptAt = th => th.at?.length ? th.at : ['home'];
+const placeName = k => k === 'home' ? 'Home' : knownPlaces().find(p => p.key === k)?.label || S.itemPlaces?.[k] || k.replace(/^a:/, '');
+const canTake = th => !th.fixed && keptAt(th).includes('home');
+function itemUses(th) {
+  const tasks = S.tasks.filter(t => !t.done && t.needs?.includes(th.id));
+  const names = eventTitles();
+  const evs = Object.entries(S.eventRules || {}).filter(([, r]) => r.bring?.includes(th.id)).map(([k]) => k.replace(/^title:/, ''))
+    .map(k => names.find(x => U.norm(x) === k) || k.charAt(0).toUpperCase() + k.slice(1));
+  return { tasks, evs };
+}
+function renderItems() {
+  const things = S.settings.things ||= [];
+  const card = (th, i) => {
+    const u = itemUses(th), where = keptAt(th).map(placeName);
+    const tags = [`<i class="loc">${esc(listJoin(where))}</i>`];
+    if (!canTake(th)) tags.push('<i>Stays there</i>');
+    else if (th.usually) tags.push('<i class="on">Always with me</i>');
+    const use = [u.tasks.length ? `${u.tasks.length} task${u.tasks.length > 1 ? 's' : ''}` : '', u.evs.length ? u.evs.map(esc).join(', ') : ''].filter(Boolean).join(' · ');
+    return `<li class="item" data-act="item-edit" data-i="${i}"><span class="ic">${ICONS.items}</span>
+      <div class="ib"><b>${esc(th.name || 'Unnamed')}</b><span class="tags">${tags.join('')}</span>${use ? `<small>For ${use}</small>` : ''}</div></li>`;
+  };
+  main.innerHTML = `<header class="top"><div class="ttl left"><b>Items</b><small>${things.length} item${things.length === 1 ? '' : 's'}</small></div></header>
+    <div class="addbar"><input type="text" id="newitem" placeholder="Add an item, e.g. Camera" enterkeyhint="done"><button class="primary" data-act="item-add">Add</button>${tip('Items your tasks or events need. By default an item is at home and you can take it with you; the plan reminds you to bring it. Items kept somewhere else (e.g. the office printer) are only available there.')}</div>
+    ${things.length ? `<ul class="items">${things.map(card).join('')}</ul>` : '<div class="empty">No items yet.</div>'}`;
+  const inp = $('#newitem');
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act['item-add'](); } });
+}
+function openItem(i) {
+  const th = S.settings.things[i]; if (!th) return;
+  const at = keptAt(th), u = itemUses(th);
+  const places = [{ key: 'home', label: 'Home' }, ...knownPlaces(), ...Object.entries(S.itemPlaces || {}).map(([key, label]) => ({ key, label }))]
+    .filter((p, j, a) => a.findIndex(x => x.key === p.key) === j);
+  openSheet(`<div class="tedit">
+    <input type="text" class="ttl-in" id="iname" data-i="${i}" value="${esc(th.name)}" placeholder="Item name">
+    <section><p class="lbl">Kept at ${tip('Where the item normally is. Tasks needing it can be done there.')}</p>
+    <div class="chips">${places.map(p => `<button class="${at.includes(p.key) ? 'on' : ''}" data-act="item-at" data-i="${i}" data-k="${esc(p.key)}" data-l="${esc(p.label)}">${esc(p.label)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" id="iplace" placeholder="Other place or address"><button data-act="item-at-new" data-i="${i}">Add</button></div></section>
+    ${at.includes('home') ? `<section><p class="lbl">Taking it with you</p>
+    <div class="seg">${[['take', 'I can take it'], ['stay', 'Stays at home']].map(([v, l]) => `<button class="${(v === 'stay') === !!th.fixed ? 'on' : ''}" data-act="item-take" data-i="${i}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${th.fixed ? '' : `<label class="tog">Always with me ${tip("Counted as with you every day. Otherwise the planner asks when it matters and reminds you to pack it.")}<input type="checkbox" data-act="item-usually" data-i="${i}" ${th.usually ? 'checked' : ''}></label>`}</section>` : ''}
+    <section><p class="lbl">Needed for</p>
+    ${u.tasks.length || u.evs.length ? `<div class="chips">${u.tasks.map(t => `<button data-act="edit-task" data-id="${t.id}">${esc(t.title)}</button>`).join('')}${u.evs.map(e => `<button disabled>${esc(e)} (event)</button>`).join('')}</div>` : '<p class="muted small">Nothing yet. Add it to a task or an event.</p>'}</section>
+    <div class="tfoot"><button class="danger" data-act="item-del" data-i="${i}">Delete</button><button class="primary" data-act="item-done">Done</button></div>
   </div>`);
 }
 
@@ -833,11 +893,6 @@ function renderSettings() {
     <div class="two"><label>Break during a task every (min)<input type="number" inputmode="numeric" ${bind('settings.focusMin', st.focusMin)}></label><label>Break length (min)<input type="number" inputmode="numeric" ${bind('settings.pauseMin', st.pauseMin)}></label></div>
     <div class="two"><label>Time for yourself per day (min) ${tip('If your task list has less fun than this, the planner keeps some evening time free for something you enjoy. 0 turns it off.')}<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>
     <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
-  </section>
-
-  <section><h4>Things you take with you ${tip('Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them. Away from home only if you can and do take them; the planner asks when it matters and reminds you what to bring.')}</h4>
-    ${(st.things || []).map((th, i) => `<div class="thing"><input type="text" ${bind(`settings.things.${i}.name`, th.name)} placeholder="e.g. Laptop"><label class="tog small">Can take it with me<input type="checkbox" data-act="thing-portable" data-i="${i}" ${th.fixed ? '' : 'checked'}></label>${th.fixed ? '' : `<label class="tog small">Usually with me<input type="checkbox" data-bind="settings.things.${i}.usually" ${th.usually ? 'checked' : ''}></label>`}<button class="mini danger" data-act="thing-del" data-i="${i}">✕</button></div>`).join('')}
-    <button class="mini" data-act="thing-add">+ Add thing</button>
   </section>
 
   <section><h4>Meals</h4>
@@ -1190,6 +1245,35 @@ const act = {
     if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
     act.tneed({ id, th: tid });
   },
+  'item-add'() {
+    const name = $('#newitem')?.value.trim(); if (!name) return;
+    const id = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!S.settings.things.some(x => x.id === id)) S.settings.things.push({ id, name, usually: false });
+    save(); render(); $('#newitem')?.focus();
+  },
+  'item-edit'({ i }) { openItem(+i); },
+  'item-done'() { closeSheet(); render(); },
+  'item-at'({ i, k }) {
+    const th = S.settings.things[+i], at = keptAt(th);
+    th.at = at.includes(k) ? at.filter(x => x !== k) : [...at, k];
+    if (!th.at.length) th.at = ['home'];
+    if (th.at.length === 1 && th.at[0] === 'home') delete th.at;
+    touch(); refreshSheet(() => openItem(+i));
+  },
+  'item-at-new'({ i }) {
+    const a = $('#iplace').value.trim(); if (!a) return;
+    const k = 'a:' + U.norm(a); (S.itemPlaces ||= {})[k] = a.split(',')[0].trim();
+    const th = S.settings.things[+i]; th.at = [...new Set([...keptAt(th), k])];
+    touch(); refreshSheet(() => openItem(+i));
+  },
+  'item-take'({ i, v }) { const th = S.settings.things[+i]; if (v === 'stay') { th.fixed = true; th.usually = false; } else delete th.fixed; touch(); refreshSheet(() => openItem(+i)); },
+  'item-usually'({ i }, el) { S.settings.things[+i].usually = el.checked; touch(); },
+  'item-del'({ i }) {
+    const [th] = S.settings.things.splice(+i, 1);
+    for (const t of S.tasks) if (t.needs) { t.needs = t.needs.filter(n => n !== th.id); if (!t.needs.length) delete t.needs; }
+    for (const r of Object.values(S.eventRules || {})) if (r.bring) r.bring = r.bring.filter(x => x !== th.id);
+    touch(); closeSheet(); render();
+  },
   'thing-add'() { S.settings.things.push({ id: 'thing-' + U.uid(), name: '', usually: false }); save(); render(); },
   'thing-del'({ i }) { const [th] = S.settings.things.splice(+i, 1); for (const t of S.tasks) if (t.needs) t.needs = t.needs.filter(n => n !== th.id); touch(); render(); },
   'feed-add'() { (S.settings.icalFeeds ||= []).push({ name: '', url: '' }); save(); render(); },
@@ -1252,6 +1336,7 @@ function onBind(e) {
     // iOS fires change while the wheel picker is still open: don't redraw (that closes it), just update the chips
     touch(); syncTaskChips(t); return;
   }
+  if (el.id === 'iname') { const th = S.settings.things[+el.dataset.i]; if (th && el.value.trim()) { th.name = el.value.trim(); save(); } return; }
   if (el.id === 'tevtitle' || el.id === 'twith') {
     const t = findTask(el.dataset.id); if (!t) return;
     if (el.id === 'tevtitle') { if (t.evRel) t.evRel.title = el.value.trim(); }

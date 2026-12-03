@@ -308,20 +308,23 @@ export async function buildPlan(key, progress = () => {}) {
   const things = st.things || [];
   d.carry ||= {};
   // things you pack for an event come along that day anyway
-  const evNeeds = e => (S.eventRules?.[titleKey(e)]?.bring || []).filter(id => things.some(th => th.id === id && !th.fixed));
+  const keptAt = th => th.at?.length ? th.at : ['home'];
+  const portable = th => !th.fixed && keptAt(th).includes('home'); // you can only pack what's at home
+  const thingAt = Object.fromEntries(things.map(th => [th.id, keptAt(th)]));
+  const evNeeds = e => (S.eventRules?.[titleKey(e)]?.bring || []).filter(id => things.some(th => th.id === id && portable(th)));
   const packed = new Set(active.filter(e => e.end > planStart).flatMap(evNeeds));
-  const carried = new Set(things.filter(th => !th.fixed && (packed.has(th.id) || (d.carry[th.id] ?? th.usually))).map(th => th.id));
+  const carried = new Set(things.filter(th => portable(th) && (packed.has(th.id) || (d.carry[th.id] ?? th.usually))).map(th => th.id));
   const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs, ...(ready ? [ready] : [])];
   const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
     .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
   if (awayFree >= 30 * MIN) for (const th of things) {
-    if (th.fixed || th.usually || th.id in d.carry || packed.has(th.id)) continue;
+    if (!portable(th) || th.usually || th.id in d.carry || packed.has(th.id)) continue;
     if (tasks.some(t => t.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
   }
   for (const t of S.tasks) delete t.first;
 
   progress('Fitting tasks…');
-  const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried,
+  const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried, thingAt,
     focusMin: +st.focusMin || 30, pauseMin: st.pauseMin === undefined ? 5 : +st.pauseMin, recoverMin: 15 });
   for (const b of res.blocks) if (b.taskId === '__fun') { b.type = 'fun'; delete b.taskId; }
   res.unplaced = res.unplaced.filter(u => u.id !== '__fun');
@@ -365,7 +368,7 @@ export async function buildPlan(key, progress = () => {}) {
     .some(b => b !== skip && b.start < e0 && b.end > s0);
   for (const u of [...res.unplaced]) {
     const t = S.tasks.find(x => x.id === u.id);
-    if (!t?.where?.address || !(t.needs || []).every(n => carried.has(n))) continue;
+    if (!t?.where?.address || !(t.needs || []).every(n => carried.has(n) || (thingAt[n] || []).includes(t.where.key))) continue;
     const target = { address: t.where.address, label: t.where.label, key: t.where.key };
     const need = u.min * MIN;
     const { winStart, winEnd } = taskWindow(t);
@@ -474,10 +477,11 @@ export async function buildPlan(key, progress = () => {}) {
     const ev = b.type === 'event' && active.find(e => e.id === b.ev);
     const ids = ev ? evNeeds(ev) : t?.needs || [];
     if (ev && ids.length) b.bring = ids.map(id => things.find(th => th.id === id).name);
-    const need = ids.map(id => things.find(th => th.id === id)).filter(th => th && !th.fixed);
-    if (!need.length) continue;
-    const place = b.errand ? 'away' : zones.find(z => z.start <= b.start && b.start < z.end)?.place;
+    const place = b.errand ? (S.tasks.find(x => x.id === b.taskId)?.where?.key || 'away') : zones.find(z => z.start <= b.start && b.start < z.end)?.place;
     if (!place || place === 'home') continue;
+    // only what you'd pack: kept at home, can be taken, and not already where you're going
+    const need = ids.map(id => things.find(th => th.id === id)).filter(th => th && portable(th) && !keptAt(th).includes(place));
+    if (!need.length) continue;
     const out = legs.filter(l => isHome(l.from) && l.start <= b.start).sort((a, c) => c.start - a.start)[0];
     const backHome = out && legs.some(l => isHome(l.to) && l.end > out.start && l.end <= b.start);
     if (out && !backHome) { out.bring = [...new Set([...(out.bring || []), ...need.map(th => th.name)])]; }

@@ -34,9 +34,10 @@ export function splitByZones(gs, zones) {
   }
   return out;
 }
-export const canDoAt = (t, place, carried = new Set()) => place === undefined || (
+/** Items are where they're kept (home unless set otherwise), or with you if you took them along. */
+export const canDoAt = (t, place, carried = new Set(), thingAt = {}) => place === undefined || (
   (!t.where || t.where === 'any' || t.where === place) &&
-  (t.needs || []).every(n => place === 'home' || carried.has(n)));
+  (t.needs || []).every(n => (thingAt[n] || ['home']).includes(place) || carried.has(n)));
 
 /** Light / normal / hard: set on the task, or guessed from its length. Fun things count as light. */
 export const effortOf = t => t.fun ? 'light' : t.effort || (t.remaining >= 90 * MIN ? 'hard' : t.remaining <= 15 * MIN ? 'light' : 'normal');
@@ -60,7 +61,7 @@ export function balance(queue) {
   return out;
 }
 
-export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set(),
+export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set(), thingAt = {},
   focusMin = 30, pauseMin = 5, recoverMin = 15 }) {
   const occupied = busy.map(b => ({ start: b.start, end: b.end, mealsOk: !!b.mealsOk, tasksOk: !!b.tasksOk, okTasks: b.okTasks || [] }));
   const blocks = [], warnings = [], unplaced = [];
@@ -162,7 +163,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       from = Math.max(from, ...pre.map(b => b.end));
     }
     const gs = splitByZones(gaps('task', t.id), zones)
-      .map(g => ({ ...g, start: Math.max(g.start, from), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried));
+      .map(g => ({ ...g, start: Math.max(g.start, from), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried, thingAt));
     if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
     // two demanding tasks shouldn't follow each other closely: try to keep 45 min after the last one
     const rested = effortOf(t) !== 'hard' ? null : gs.map(g => {
