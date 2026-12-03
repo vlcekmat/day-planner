@@ -50,7 +50,7 @@ export function toRoute(p) {
 }
 const same = (a, b) => a && b && a.key === b.key;
 
-export async function buildPlan(key, progress = () => {}) {
+export async function buildPlan(key, progress = () => {}, { dry = false } = {}) {
   const st = S.settings, d = getDay(key), now = Date.now(), today = U.todayKey(), isToday = key === today;
   const dayStart = U.at(key, st.dayStart);
   let dayEnd = U.at(key, st.dayEnd);
@@ -376,7 +376,8 @@ export async function buildPlan(key, progress = () => {}) {
       if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
       return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : pinned ? t.remaining : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, first: !!t.first || pinned || !!hx.exact, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i,
-        splittable: !pinned && ((st.split && t.remaining >= 45) || !!t.spread), where: t.where?.key || 'any', needs: t.needs || [], ...w,
+        splittable: !pinned && t.split !== 'no' && (typeof t.split === 'number' || (st.split && t.remaining >= 45) || !!t.spread),
+        minChunk: typeof t.split === 'number' ? t.split : undefined, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,
         withTask: t.withTask && S.tasks.some(x => x.id === t.withTask && !x.done) ? t.withTask : undefined,
@@ -408,7 +409,7 @@ export async function buildPlan(key, progress = () => {}) {
     if (!portable(th) || th.usually || th.id in d.carry || packed.has(th.id)) continue;
     if (tasks.some(t => t.needs.includes(th.id)) || meals.some(m => m.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
   }
-  for (const t of S.tasks) delete t.first;
+  if (!dry) for (const t of S.tasks) delete t.first;
   // "after a task" habits only when such a task is planned today; morning habits fit into getting ready
   const listed = new Set(tasks.map(t => t.id));
   for (let i = tasks.length - 1; i >= 0; i--) {
@@ -587,7 +588,7 @@ export async function buildPlan(key, progress = () => {}) {
     if (out && !backHome) { out.bring = [...new Set([...(out.bring || []), ...need.map(th => th.name)])]; }
     else if (!out) need.forEach(th => bringTop.add(th.name));
   }
-  for (const [k, dd] of Object.entries(S.days)) if (k > key && dd.plan) dd.plan.stale = true;
+  if (!dry) for (const [k, dd] of Object.entries(S.days)) if (k > key && dd.plan) dd.plan.stale = true;
   const blocks = [...history, ...evBlocks, ...legs, ...(ready ? [ready] : []), ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
     .sort((a, b) => a.start - b.start || (a.type === 'event' ? -1 : 1));
 

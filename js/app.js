@@ -67,7 +67,7 @@ const touch = () => {
   for (const [k, d] of Object.entries(S.days)) if (k > U.todayKey() && d.plan) d.plan.stale = true;
   save();
 };
-const refreshIfStale = () => { const p = getDay(curDay).plan; if (p?.stale && curDay > U.todayKey() && !planning) replan({ ask: false }); };
+const refreshIfStale = () => { const p = getDay(curDay).plan; if (p?.stale && curDay > U.todayKey() && !planning) replan({ ask: false, auto: true }); };
 const svg = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICONS = {
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
@@ -130,11 +130,42 @@ function planAhead() {
   })();
   aheadP.finally(() => {
     aheadP = null; stopAhead = false;
-    if (aheadAgain) { aheadAgain = false; replan({ ask: false }); }
+    if (aheadAgain) { aheadAgain = false; replan({ ask: false, auto: true }); }
     else if (view === 'today' && !sheetOpen && !planning) render();
   });
 }
-async function replan({ ask = true } = {}) {
+/** What changed for your tasks between two plans, in a few short lines. */
+function planDiff(a, b) {
+  if (!a || !b) return [];
+  const first = p => { const m = new Map(); for (const x of p.blocks) if (x.type === 'task' && !x.done) { const k = x.taskId + (x.occ ? '#' + x.occ : ''); if (!m.has(k) || x.start < m.get(k).start) m.set(k, x); } return m; };
+  const A = first(a), B = first(b), out = [];
+  for (const [k, x] of B) {
+    const o = A.get(k);
+    if (!o) out.push(`“${x.title}” now fits at ${U.fmt(x.start)}`);
+    else if (Math.abs(o.start - x.start) >= 15 * MIN) out.push(`“${x.title}” moved to ${U.fmt(x.start)}`);
+  }
+  for (const [k, o] of A) if (!B.has(k) && o.end > Date.now()) out.push(`“${o.title}” is no longer planned today`);
+  return out;
+}
+const unplacedMin = p => (p?.unplaced || []).reduce((a, u) => a + (u.min || 0), 0);
+/** Quietly try a fresh plan for today; if it fits more of your tasks, say so loudly and let you take it. */
+let seeking = false;
+async function seekBetter() {
+  const key = U.todayKey(), d = S.days[key];
+  if (seeking || planning || aheadP || curDay !== key || !d?.plan || d.better || !(d.plan.unplaced || []).length) return;
+  seeking = true;
+  try {
+    const cand = await buildPlan(key, () => {}, { dry: true });
+    const gain = unplacedMin(d.plan) - unplacedMin(cand);
+    if (gain >= 10 && !cand.questions.length && !(d.betterNo != null && unplacedMin(cand) >= d.betterNo)) {
+      d.better = { plan: cand, gain, lines: planDiff(d.plan, cand).slice(0, 4) };
+      if (view === 'today' && !sheetOpen && !weekView) render();
+    }
+  } catch (e) { console.error(e); }
+  seeking = false;
+}
+setInterval(seekBetter, 5 * 60e3);
+async function replan({ ask = true, auto = false } = {}) {
   if (planning) { replanAgain = true; return; } // e.g. switched day while another day was still planning
   if (aheadP) { stopAhead = true; await aheadP; }
   const key = curDay, d = getDay(key), now = Date.now();
@@ -148,7 +179,12 @@ async function replan({ ask = true } = {}) {
       planning = 'Syncing Apple Calendar…'; render();
       try { await syncCalendars({ maxAge: 60e3 }); } catch (e) { toast('Calendar sync failed: ' + e.message); }
     }
+    const prev = d.plan;
     d.plan = await buildPlan(key, msg => { planning = msg; const el = $('#progress'); if (el) el.textContent = msg; });
+    delete d.better; delete d.betterNo;
+    // changed on its own (calendar, deadline rescue): say what moved
+    if (auto) { const lines = planDiff(prev, d.plan); if (lines.length) d.planNote = { lines: lines.slice(0, 5), more: Math.max(0, lines.length - 5) }; }
+    else delete d.planNote;
     dirty = false; scrollNow = true;
   } catch (e) {
     console.error(e); toast('Planning failed: ' + e.message);
@@ -318,6 +354,10 @@ function renderToday() {
     main.innerHTML = h; return;
   }
 
+  if (d.better) h += `<div class="better"><b>Found a better plan</b><p>${d.better.gain >= 60 ? U.dur(d.better.gain) + ' more' : 'More'} of your tasks fit today.</p>
+    ${d.better.lines.length ? `<ul>${d.better.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+    <div class="two"><button class="primary" data-act="better-use">Use it</button><button data-act="better-no">Not now</button></div></div>`;
+  if (d.planNote) h += `<div class="better note"><b>Your plan changed</b><ul>${d.planNote.lines.map(l => `<li>${esc(l)}</li>`).join('')}${d.planNote.more ? `<li>and ${d.planNote.more} more</li>` : ''}</ul><button data-act="note-ok">OK</button></div>`;
   const risks = deadlineRisks();
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>
     ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due /, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
@@ -977,6 +1017,8 @@ function openTaskEdit(t) {
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
 
     <section><p class="lbl">Time needed${t.remaining !== t.min && !hab ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
+    ${hab ? '' : `<section><p class="lbl">Splitting ${tip('Split: done in pieces of any length, each at least this long, fitting into free gaps. Auto: long tasks may be split into pieces of 20 min or more.')}</p>
+    <div class="chips">${[['', 'Auto'], ['no', 'In one go'], ['5', 'At least 5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min']].map(([v, l]) => `<button class="${String(t.split ?? '') === v ? 'on' : ''}" data-act="tsplit" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></section>`}
 
     <section><p class="lbl">Category</p>
     <div class="chips">${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
@@ -1236,7 +1278,7 @@ const act = {
     markDone(b, !b.done);
     if (b.done && navigator.vibrate) navigator.vibrate(10);
     render();
-    if (b.done && b.end - Date.now() > 10 * MIN) toast('Finished early ', { label: 'Replan', fn: () => replan() });
+    if (b.done && b.end - Date.now() > 10 * MIN) setTimeout(seekBetter, 300); // finished early: maybe more fits now
   },
   'sheet-check'({ id }) { closeSheet(); act.check({ id }); },
   ci({ i, v }) { checkin[+i].v = v; renderCheckin(); },
@@ -1415,6 +1457,7 @@ const act = {
     if (!c.needs.length) delete c.needs;
     mealOpen = k; touch(); keepScroll(render);
   },
+  tsplit({ id, v }) { const t = findTask(id); if (!v) delete t.split; else t.split = v === 'no' ? 'no' : +v; touch(); refreshTaskEdit(t); },
   tpref({ id, k, v }) {
     const t = findTask(id); t.pref ||= {};
     const toggle = (a, x) => a.includes(x) ? a.filter(y => y !== x) : [...a, x];
@@ -1425,6 +1468,9 @@ const act = {
     if (!Object.keys(t.pref).length) delete t.pref;
     touch(); refreshTaskEdit(t);
   },
+  'better-use'() { const d = getDay(curDay); if (!d.better) return; d.plan = d.better.plan; delete d.better; delete d.planNote; saveNow(); scrollNow = true; render(); toast('Using the better plan'); setTimeout(planAhead, 800); },
+  'better-no'() { const d = getDay(curDay); d.betterNo = unplacedMin(d.better?.plan); delete d.better; save(); render(); },
+  'note-ok'() { delete getDay(curDay).planNote; save(); render(); },
   'mv-open'({ kind, id }) { openMove(kind, id); },
   'mv-pick'({ kind, id, k, s: st, m }) {
     const start = +st;
@@ -1765,8 +1811,7 @@ async function autoSync() {
   const d = getDay(curDay);
   for (const k of r?.changed || []) if (k !== curDay && S.days[k]?.plan) S.days[k].plan.stale = true;
   if (S.settings.onboarded && curDay >= U.todayKey() && (!d.plan || r?.changed?.includes(curDay))) {
-    if (r?.changed?.includes(curDay) && d.plan) toast('Calendar changed, updating plan');
-    return replan();
+    return replan({ ask: false, auto: !!d.plan });
   }
   render();
   planAhead();

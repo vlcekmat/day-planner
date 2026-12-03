@@ -136,10 +136,11 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     for (const g of gs) {
       if (rem <= 0) break;
       const len = Math.min(rem, workIn(t, g.end - g.start));
-      if (len < minChunk * MIN) continue;
-      // avoid leaving a tiny tail
-      const take = rem - len > 0 && rem - len < minChunk * MIN ? len - (minChunk * MIN - (rem - len)) : len;
-      if (take < minChunk * MIN) continue;
+      const mc = (t.minChunk ?? minChunk) * MIN; // smallest piece that makes sense for this task
+      if (len < mc) continue;
+      // avoid leaving a tail that's too small to do
+      const take = rem - len > 0 && rem - len < mc ? len - (mc - (rem - len)) : len;
+      if (take < mc) continue;
       if (wall(t, take) > g.end - g.start) continue;
       chunks.push([g.start, take]);
       rem -= take;
@@ -226,7 +227,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     const whole = inPref || rested || gs.find(fitsW);
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap
-    const preferSplit = !inPref && split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3; // your preferred time wins
+    const preferSplit = !inPref && split && split.rem <= 0 && (t.prio > 0 || t.minChunk != null) && whole && split.chunks[0][0] < whole.start - 2 * 3600e3; // your preferred time wins
     if (whole && !preferSplit) { place(t, whole.start, t.remaining); continue; }
     if (!split) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN }); continue; }
     split.chunks.forEach(([st, len], i) => place(t, st, len, i + 1));
