@@ -24,11 +24,11 @@ export function placeFor(ev) {
   if (!loc) return S.places[titleKey(ev)] || { type: 'unknown' };
   if (S.places[locKey(ev)]) return S.places[locKey(ev)];
   if (ONLINE_RE.test(loc)) return { type: 'online' };
-  return { type: 'addr', address: loc };
+  return ev.geo ? { type: 'addr', address: loc, lat: ev.geo.lat, lng: ev.geo.lng } : { type: 'addr', address: loc };
 }
 export function toRoute(p) {
   if (p.type === 'home') return S.settings.home ? { address: S.settings.home, label: 'Home', key: 'a:' + U.norm(S.settings.home) } : null;
-  if (p.type === 'addr' && p.address) return { address: p.address, label: p.label || p.address, key: 'a:' + U.norm(p.address) };
+  if (p.type === 'addr' && p.address) return { address: p.address, label: p.label || p.address.split(',')[0], key: 'a:' + U.norm(p.address), ...(p.lat != null ? { lat: p.lat, lng: p.lng } : {}) };
   return null;
 }
 const same = (a, b) => a && b && a.key === b.key;

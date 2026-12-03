@@ -46,6 +46,7 @@ export function parseDate(v) {
 
 const pick = (o, ...keys) => { for (const k of keys) if (o[k] != null && o[k] !== '') return o[k]; return null; };
 const truthy = v => v === true || /^(yes|true|1|ano)$/i.test(String(v ?? ''));
+export const eventId = (title, start) => hash(title + '|' + start);
 function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); }
 
 export function parseEvents(text) {
@@ -64,10 +65,12 @@ export function parseEvents(text) {
 }
 
 /** Replace calendar events for the imported days, keeping decisions the user already made. */
-export function importEvents(list) {
+export function importEvents(list, { days, keepFeeds = [] } = {}) {
   const byDay = {};
+  for (const d of days || []) byDay[d] = [];
   for (const e of list) (byDay[keyOf(e.start)] ||= []).push(e);
-  if (!byDay[todayKey()] && list.length) byDay[todayKey()] = []; // shortcut always covers today
+  if (!days && !byDay[todayKey()] && list.length) byDay[todayKey()] = []; // shortcut always covers today
+  const keep = e => e.source !== 'cal' || (e.feed != null && keepFeeds.includes(e.feed));
   const changed = [];
   for (const [key, evs] of Object.entries(byDay)) {
     const d = getDay(key);
@@ -78,7 +81,7 @@ export function importEvents(list) {
       const o = old[e.id];
       return o ? { ...e, skip: o.skip, place: o.place, leaveEarly: o.leaveEarly } : e;
     });
-    d.events = [...d.events.filter(e => e.source !== 'cal'), ...merged];
+    d.events = [...d.events.filter(keep), ...merged];
     if (sig(d.events) !== before) changed.push(key);
   }
   return { count: list.length, changed };

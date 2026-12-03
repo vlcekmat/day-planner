@@ -200,3 +200,6 @@ ol.route li::before { content: ''; position: absolute; left: -21px; top: 11px; w
 ol.route li.st-walk, ol.route li.st-park { color: var(--muted); }
 ol.route li.st-car::before { border-color: var(--event); }
 ol.route li.st-transit::before { border-color: var(--task); }
+pre.code { background: var(--bg); padding: 10px; border-radius: 8px; font-size: 11px; overflow-x: auto; white-space: pre; }
+.steps input { margin-top: 6px; }
+#fab[hidden] { display: none; }

@@ -4,6 +4,7 @@ import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref } from './plan.js';
+import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 
 const { MIN, esc } = U;
 const $ = s => document.querySelector(s);
@@ -49,6 +50,10 @@ async function replan({ ask = true } = {}) {
   }
   planning = 'Planning…'; render();
   try {
+    if (hasFeeds()) {
+      planning = 'Syncing Apple Calendar…'; render();
+      try { await syncCalendars({ maxAge: 60e3 }); } catch (e) { toast('Calendar sync failed: ' + e.message); }
+    }
     d.plan = await buildPlan(curDay, msg => { planning = msg; const el = $('#progress'); if (el) el.textContent = msg; });
     dirty = false; scrollNow = true;
   } catch (e) {
@@ -164,7 +169,7 @@ function renderToday() {
     h += `<div class="empty">
       <p>${nEv} event${nEv === 1 ? '' : 's'} · ${nT} task${nT === 1 ? '' : 's'}</p>
       <button class="primary" data-act="replan">Plan my day</button>
-      <p class="muted small">Tip: run your <b>“Plan my day”</b> Shortcut to pull in today's calendar automatically (see Settings).</p></div>`;
+      <p class="muted small">Connect your Apple Calendar in Settings and your events appear here automatically.</p></div>`;
     main.innerHTML = h; return;
   }
 
@@ -268,7 +273,7 @@ function questionCard(q, i, d) {
 function welcomeCard() {
   return `<div class="welcome"><h3>Welcome! Quick setup</h3>
     <label>1. Your home address<input type="text" data-bind="settings.home" value="${esc(S.settings.home)}" placeholder="Street, city" autocomplete="street-address"></label>
-    <p>2. Connect your calendar — one-time Shortcut setup in <a href="#" data-act="tab" data-v="settings">Settings</a>.</p>
+    <p>2. Connect your Apple Calendar (one-time setup) in <a href="#" data-act="tab" data-v="settings">Settings</a>.</p>
     <p>3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).</p>
     <p>4. Add your tasks in the <a href="#" data-act="tab" data-v="tasks">Tasks</a> tab, then tap <b>Plan my day</b>.</p>
     <button class="primary" data-act="onboarded">Got it</button></div>`;
@@ -397,28 +402,26 @@ function renderSettings() {
   const places = Object.entries(S.places);
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Everything saves automatically</small></div></header>
 
-  <section><h4>Calendar</h4>
-    <details ${st.onboarded ? '' : 'open'}><summary>Set up the “Plan my day” Shortcut (one time, ~3 min)</summary>
+  <section><h4>Apple Calendar</h4>
+    <p class="small ${S.sync?.error ? 'bad' : 'muted'}">${!hasFeeds() ? 'Not connected yet.' : S.sync?.error ? 'Last sync problem: ' + esc(S.sync.error) : S.sync?.at ? `Synced ${new Date(S.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${S.sync.count} event${S.sync.count === 1 ? '' : 's'} today` : 'Not synced yet.'}</p>
+    <details ${hasFeeds() ? '' : 'open'}><summary>Set up (one time, about 5 minutes)</summary>
     <ol class="steps">
-      <li>Open the <b>Shortcuts</b> app → <b>＋</b> → name it <b>Plan my day</b>.</li>
-      <li>Add action <b>Find Calendar Events</b>. Tap <i>Add Filter</i> → <b>Start Date</b> <b>is today</b>. Turn <i>Limit</i> off. <small>(To plan tomorrow in the evening use “is in the next 2 days”.)</small></li>
-      <li>Add <b>Repeat with Each</b> (it uses the Calendar Events).</li>
-      <li>Inside the repeat add <b>Dictionary</b> with 5 <i>Text</i> items:
-        <ul><li><code>t</code> → <i>Repeat Item</i> → <b>Title</b></li>
-        <li><code>s</code> → <i>Repeat Item</i> → <b>Start Date</b>, then tap it and set <b>Date Format: ISO 8601</b> (include time)</li>
-        <li><code>e</code> → <b>End Date</b>, same ISO 8601 format</li>
-        <li><code>l</code> → <b>Location</b></li>
-        <li><code>a</code> → <b>Is All Day</b></li></ul></li>
-      <li>After <i>End Repeat</i> add <b>Text</b> containing just the <b>Repeat Results</b> variable.</li>
-      <li>Add <b>URL Encode</b> (encodes the Text).</li>
-      <li>Add <b>Text</b>: <code class="sel">${esc(url)}#cal=</code> followed by the <b>URL Encoded Text</b> variable. <button class="mini" data-act="copy" data-v="${esc(url)}#cal=">Copy</button></li>
-      <li>Add <b>Open URLs</b> (with that Text).</li>
-      <li>Tap the shortcut name → <b>Add to Home Screen</b>. That icon is now your planner: one tap = today's calendar + fresh plan.</li>
+      <li><b>Create your relay</b> (lets this app read your calendar link). Go to <a href="https://dash.cloudflare.com/sign-up/workers-and-pages" target="_blank" rel="noopener">Cloudflare</a> and sign up for free. Open <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Create Worker</b>, name it e.g. <code>calendar-relay</code> → <b>Deploy</b>. Then <b>Edit code</b>, replace everything with the code below and press <b>Deploy</b> again.
+        <button class="mini" data-act="copy" data-v="${esc(workerCode(location.origin))}">Copy relay code</button>
+        <details><summary>Show code</summary><pre class="code">${esc(workerCode(location.origin))}</pre></details></li>
+      <li>Paste the worker's address (looks like <code>https://calendar-relay.yourname.workers.dev</code>):
+        <input type="text" ${bind('settings.relay', st.relay)} placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off"></li>
+      <li>On your iPhone open the <b>Calendar</b> app → <b>Calendars</b> → tap <b>(i)</b> next to a calendar → turn on <b>Public Calendar</b> → <b>Share Link…</b> → <b>Copy</b>. Paste it below. Repeat for every calendar you want planned.</li>
     </ol>
-    <p class="muted small">Works with every calendar on your iPhone (iCloud, Google, Outlook…). Re-run it any time your calendar changes — your answers and done items are kept.</p>
-    <p class="muted small">Prefer the copy/paste route? End the shortcut with <b>Copy to Clipboard</b> instead and use the button below.</p></details>
-    <button data-act="clip">Import events from clipboard</button>
-    <button data-act="add-event">+ Add an event manually</button>
+    <p class="muted small">Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.</p></details>
+    <p class="lbl">Calendar links</p>
+    ${(st.icalFeeds || []).map((f, i) => `<div class="pr"><input type="text" ${bind(`settings.icalFeeds.${i}.name`, f.name)} placeholder="Name"><input type="text" ${bind(`settings.icalFeeds.${i}.url`, f.url)} placeholder="webcal://p…-caldav.icloud.com/published/…" autocapitalize="off"><button class="mini danger" data-act="feed-del" data-i="${i}">✕</button></div>`).join('')}
+    <button class="mini" data-act="feed-add">+ Add calendar link</button>
+    <button data-act="sync-now">Sync now</button>
+    <details><summary>Other ways to add events</summary>
+      <button data-act="add-event">+ Add an event manually</button>
+      <button data-act="clip">Import events from clipboard</button>
+    </details>
   </section>
 
   <section><h4>Travel</h4>
@@ -622,6 +625,17 @@ const act = {
   },
   copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
   // settings
+  'feed-add'() { (S.settings.icalFeeds ||= []).push({ name: '', url: '' }); save(); render(); },
+  'feed-del'({ i }) { S.settings.icalFeeds.splice(+i, 1); save(); render(); },
+  async 'sync-now'() {
+    if (!hasFeeds()) return toast('Add the relay address and at least one calendar link first');
+    try {
+      const r = await syncCalendars();
+      toast(r.errors?.length ? 'Synced with problems: ' + r.errors[0] : `Synced · ${S.sync.count} event${S.sync.count === 1 ? '' : 's'} today`);
+      if (r.changed?.includes(curDay) || !getDay(curDay).plan) dirty = true;
+    } catch (e) { toast('Sync failed: ' + e.message); }
+    render();
+  },
   'pr-add'() { S.settings.prSpots.push({ name: '', address: '' }); touch(); render(); },
   'pr-del'({ i }) { S.settings.prSpots.splice(+i, 1); touch(); render(); },
   'place-del'({ k }) { delete S.places[k]; touch(); render(); },
@@ -667,10 +681,26 @@ document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
 $('#sheet .backdrop').addEventListener('click', closeSheet);
 
+// Pull calendar changes when the app is opened / brought back, replan if today changed.
+async function autoSync() {
+  if (!hasFeeds() || planning || sheetOpen) return;
+  let r = null;
+  planning = 'Syncing Apple Calendar…'; if (view === 'today') render();
+  try { r = await syncCalendars({ maxAge: 5 * 60e3 }); } catch (e) { toast('Calendar sync failed: ' + e.message); }
+  planning = null;
+  const d = getDay(curDay);
+  if (S.settings.onboarded && curDay >= U.todayKey() && (!d.plan || r?.changed?.includes(curDay))) {
+    if (r?.changed?.includes(curDay) && d.plan) toast('Calendar changed, updating plan');
+    return replan();
+  }
+  render();
+}
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (handleHash()) return;
   if (curDay < U.todayKey()) { curDay = U.todayKey(); scrollNow = true; }
+  if (hasFeeds()) return autoSync();
   if (view === 'today' && !sheetOpen && !planning) render();
 });
 addEventListener('hashchange', handleHash);
@@ -686,5 +716,6 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 render();
 if (!handleHash()) {
   const d = getDay(curDay);
-  if (!d.plan && (d.events.length || S.tasks.some(t => !t.done)) && S.settings.onboarded) replan();
+  if (hasFeeds()) autoSync();
+  else if (!d.plan && (d.events.length || S.tasks.some(t => !t.done)) && S.settings.onboarded) replan();
 }
