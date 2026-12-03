@@ -585,7 +585,7 @@ function openBlock(b) {
       ${t ? `<p class="lbl">Needs more time?</p><div class="chips"><button data-act="more" data-id="${b.id}" data-m="15">+15 min</button><button data-act="more" data-id="${b.id}" data-m="30">+30 min</button><button data-act="more" data-id="${b.id}" data-m="60">+1 h</button></div>
       ${fixBtn(b)}
       <button data-act="mv-open" data-kind="task" data-id="${t.id}">Can it move to another time?</button>
-      <button data-act="snooze" data-id="${t.id}">Not today — move to tomorrow</button>
+      <button data-act="snooze" data-id="${t.id}">Leave it out ${dayIn(curDay)}</button>
       <button data-act="edit-task" data-id="${t.id}">Edit task…</button>` : ''}`);
   } else if (b.type === 'meal') {
     openSheet(`<p class="kind">Meal</p><h3>${esc(b.title)}</h3><p class="muted">${time}</p>
@@ -835,6 +835,8 @@ function cats() {
 const catOf = t => cats().find(c => c.id === t.cat);
 const isFun = t => !!(t.fun || t.cat === 'fun' || catOf(t)?.fun);
 const EFF = { light: 'Light', normal: 'Normal', hard: 'Hard' };
+/** "today", "tomorrow", "on Fri 5.12." */
+const dayIn = k => { const l = U.dayLabel(k); return /^(today|tomorrow)$/i.test(l) ? l.toLowerCase() : 'on ' + l; };
 const priOf = t => t.prio ? 'high' : t.low ? 'low' : 'normal';
 const PRI = { high: 'High', normal: 'Normal', low: 'Low' };
 const priRank = t => t.prio ? 0 : t.low ? 2 : 1;
@@ -1360,8 +1362,8 @@ function openTaskEdit(t) {
       ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}`}`,
       tip('Strict: the planner never breaks these.'))}
 
-    ${grp('more', 'More', [later && 'not today', t.pin && `set for ${U.dayLabel(t.pin.day).toLowerCase()} ${U.fmt(t.pin.start)}`].filter(Boolean).join(' · '), `
-      <div class="chips">${hab ? '' : later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
+    ${grp('more', 'More', [later && 'left out until ' + U.dayLabel(t.notBefore).toLowerCase(), t.pin && `set for ${U.dayLabel(t.pin.day).toLowerCase()} ${U.fmt(t.pin.start)}`].filter(Boolean).join(' · '), `
+      <div class="chips">${hab ? '' : later ? `<button class="on" data-act="unsnooze" data-id="${id}">Left out until ${esc(U.dayLabel(t.notBefore).toLowerCase())} · tap to undo</button>` : `<button data-act="snooze" data-id="${id}">Leave it out ${dayIn(view === 'today' && curDay > U.todayKey() ? curDay : U.todayKey())}</button>`}
         ${hab ? '' : `<button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button>`}
         ${t.pin ? `<button class="on" data-act="mv-unpin" data-id="${id}">Set for ${esc(U.dayLabel(t.pin.day).toLowerCase())} ${U.fmt(t.pin.start)} · tap to undo</button>` : ''}
         <button data-act="thabit" data-id="${id}" data-v="${hab ? '' : 'habit'}">${hab ? 'Make it a one-off task' : 'Make it a habit'}</button></div>`)}
@@ -1591,9 +1593,11 @@ const act = {
     b.done = false; closeSheet(); save(); replan({ ask: false });
   },
   snooze({ id }) {
-    const t = findTask(id); t.notBefore = U.addDays(U.todayKey(), 1); touch();
+    // leave it out of the day you're looking at: it's considered again from the day after
+    const base = view === 'today' && curDay > U.todayKey() ? curDay : U.todayKey();
+    const t = findTask(id); t.notBefore = U.addDays(base, 1); touch();
     if (editing()) return refreshTaskEdit(t);
-    closeSheet(); toast('Moved to tomorrow'); view === 'today' ? replan({ ask: false }) : render();
+    closeSheet(); toast(`Left out ${dayIn(base)} · planned from ${U.dayLabel(t.notBefore).toLowerCase()}`); view === 'today' ? replan({ ask: false }) : render();
   },
   unsnooze({ id }) { const t = findTask(id); delete t.notBefore; touch(); if (editing()) return refreshTaskEdit(t); closeSheet(); render(); },
   'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
