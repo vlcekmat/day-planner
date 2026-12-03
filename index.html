@@ -3,8 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#f4f3f8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#111015" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f3f8">
+<script>
+/* Apply light/dark and style before the first paint, so the phone's status bar gets the right colour from the start. */
+window.themeColor = function (st) {
+  st = st || {}; var m = st.theme || 'auto', r = document.documentElement;
+  var dark = m === 'dark' || (m === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  var bg = { minimal: ['#f4f3f8', '#111015'], tinted: ['#f1eef3', '#141217'], paper: ['#f4efe6', '#171512'], contrast: ['#ffffff', '#000000'] }[st.style || 'minimal'] || ['#f4f3f8', '#111015'];
+  if (m === 'auto') delete r.dataset.mode; else r.dataset.mode = m;
+  if (dark) r.dataset.dark = ''; else delete r.dataset.dark;
+  if (!st.style || st.style === 'minimal') delete r.dataset.style; else r.dataset.style = st.style;
+  var a = st.accent || 'orange'; if (a === 'violet') delete r.dataset.accent; else r.dataset.accent = a;
+  var c = bg[dark ? 1 : 0];
+  document.querySelectorAll('meta[name="theme-color"]').forEach(function (x) { x.setAttribute('content', c); });
+  r.style.colorScheme = dark ? 'dark' : 'light';
+  return c;
+};
+try { themeColor((JSON.parse(localStorage.getItem('dayplanner.v1')) || {}).settings); } catch (e) { themeColor(); }
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Day Planner">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">

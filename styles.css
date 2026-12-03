@@ -710,3 +710,13 @@ input[type=time]::-webkit-date-and-time-value, input[type=date]::-webkit-date-an
 input[type=time]::-webkit-datetime-edit, input[type=date]::-webkit-datetime-edit { padding: 0; line-height: 42px; }
 .setpage label:has(> input[type=time]) > input { height: 40px; min-height: 40px; line-height: 38px; }
 .setpage label:has(> input[type=time]) > input::-webkit-date-and-time-value { text-align: center; line-height: 38px; min-height: 38px; }
+/* swipe from right to left: Edit and Delete sit behind the row */
+.swipeacts { position: absolute; z-index: 0; overflow: hidden; display: flex; justify-content: flex-end; pointer-events: none; }
+.swipeacts.open { pointer-events: auto; }
+.swipeacts .sa { display: flex; height: 100%; width: 0; overflow: hidden; }
+.swipeacts button { flex: 1 1 0; min-width: 0; height: 100%; margin: 0; padding: 0 6px; border: 0; border-radius: 0; color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  transition: flex-grow .28s cubic-bezier(.22,1,.36,1), opacity .2s; }
+.swipeacts .sw-edit { background: var(--accent); }
+.swipeacts .sw-del { background: var(--bad); }
+.swipeacts.full .sw-edit { flex-grow: 0; opacity: 0; padding: 0; }
+.swipeacts.full .sw-del { flex-grow: 1; text-align: right; padding-right: 22px; }
