@@ -408,3 +408,10 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .daymark.unblock span { color: var(--meal); }
 .daymark.unblock::after { background: color-mix(in srgb, var(--meal) 50%, transparent); height: 2px; border-radius: 1px; }
 .top .iconbtn.wk { margin-right: 14px; }
+/* drag to move */
+.row.dragging { position: relative; z-index: 20; opacity: .92; filter: drop-shadow(0 10px 18px rgba(0,0,0,.35)); transition: none; }
+.dragbadge { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 14px); transform: translateX(-50%); z-index: 100; padding: 10px 16px; border-radius: 14px; background: var(--accent); color: #fff; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.3); pointer-events: none; }
+.dragbadge b { display: block; font-size: 18px; white-space: nowrap; }
+.dragbadge small { white-space: nowrap; }
+.dragbadge small { opacity: .85; font-size: 12px; }
+.timeline .row { -webkit-touch-callout: none; }

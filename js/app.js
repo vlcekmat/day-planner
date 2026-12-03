@@ -438,7 +438,8 @@ function blockRow(b, now, host = false) {
       <div class="tm"><b>${U.fmt(b.start)}</b></div><div class="card"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div></div>`;
   } else if (b.type === 'event') {
     icon = '';
-    sub = (findEv(b.ev)?.edit ? '<b>Edited</b> · ' : '') + (b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '');
+    const fe = findEv(b.ev);
+    sub = (fe?.movedFrom ? `<b>Moved by you</b> from ${esc(U.dayLabel(fe.movedFrom.key).toLowerCase())} · ` : fe?.edit?.start != null ? '<b>Moved by you</b> · ' : fe?.edit ? '<b>Edited</b> · ' : '') + (b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '');
     if (b.how && !b.skip) sub += `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>`;
     if (b.bring?.length && !b.skip) sub += `<span class="bring">Bring ${esc(listJoin(b.bring))}</span>`;
   } else if (b.type === 'travel') {
@@ -447,10 +448,10 @@ function blockRow(b, now, host = false) {
   } else if (b.type === 'fun') {
     sub = `${U.dur(len)} · something fun or relaxing`;
   } else if (b.type === 'meal') {
-     sub = U.dur(len) + (b.during ? ` · during ${esc(b.during)}` : '');
+     sub = U.dur(len) + (isFixed(b) ? ' · <b>fixed by you</b>' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
   } else {
     const tk = findTask(b.taskId), dt = tk && !tk.done && tk.due && tk.due <= curDay ? ` · <b class="due soon">${esc(dueText(tk))}</b>` : '';
-    icon = ''; sub = U.dur(len) + dt + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
+    icon = ''; sub = U.dur(len) + dt + (isFixed(b) ? ' · <b>fixed by you</b>' : '') + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
   }
   const chk = (b.type === 'task' || b.type === 'meal')
     ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
@@ -554,12 +555,14 @@ function openBlock(b) {
     openSheet(`<p class="kind">${t?.habit ? 'Habit' : 'Task'}</p><h3>${esc(b.title)}</h3><p class="muted">${time}${t && !t.done ? ` · ${U.dur(t.remaining)} left in total` : ''}</p>
       <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not done' : '✓ Done'}</button>
       ${t ? `<p class="lbl">Needs more time?</p><div class="chips"><button data-act="more" data-id="${b.id}" data-m="15">+15 min</button><button data-act="more" data-id="${b.id}" data-m="30">+30 min</button><button data-act="more" data-id="${b.id}" data-m="60">+1 h</button></div>
+      ${fixBtn(b)}
       <button data-act="mv-open" data-kind="task" data-id="${t.id}">Can it move to another time?</button>
       <button data-act="snooze" data-id="${t.id}">Not today — move to tomorrow</button>
       <button data-act="edit-task" data-id="${t.id}">Edit task…</button>` : ''}`);
   } else if (b.type === 'meal') {
     openSheet(`<p class="kind">Meal</p><h3>${esc(b.title)}</h3><p class="muted">${time}</p>
       <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not eaten' : '✓ Eaten'}</button>
+      ${fixBtn(b)}
       <button data-act="skip-meal" data-k="${b.meal}">Skip ${esc(b.title.toLowerCase())} today</button>`);
   } else if (b.type === 'event') {
     const e = findEv(b.ev); if (!e) return;
@@ -571,7 +574,9 @@ function openBlock(b) {
         <div class="chips"><button data-act="ev-extend" data-id="${e.id}" data-m="15">Running late +15 min</button><button data-act="ev-extend" data-id="${e.id}" data-m="30">+30 min</button></div>` : ''}
       <button data-act="mv-open" data-kind="ev" data-id="${e.id}">Can it move to another time?</button>
       <button data-act="ev-edit" data-id="${e.id}">Edit in planner (name, time)</button>
-      ${e.edit ? `<button data-act="ev-reset" data-id="${e.id}">Back to calendar version (${esc(e.orig?.title || '')} ${e.orig ? U.fmt(e.orig.start) + '–' + U.fmt(e.orig.end) : ''})</button>` : ''}
+      ${e.movedFrom ? `<button data-act="ev-unmove" data-id="${e.id}">Undo the move (back to ${esc(U.dayLabel(e.movedFrom.key).toLowerCase())} ${U.fmt(e.movedFrom.start)})</button>` : ''}
+      ${e.edit && e.source === 'manual' ? `<button data-act="ev-reset" data-id="${e.id}">Back to ${U.fmt(e.orig?.start)}–${U.fmt(e.orig?.end)}</button>` : ''}
+      ${e.edit && e.source === 'cal' ? `<button data-act="ev-reset" data-id="${e.id}">Back to calendar version (${esc(e.orig?.title || '')} ${e.orig ? U.fmt(e.orig.start) + '–' + U.fmt(e.orig.end) : ''})</button>` : ''}
       <p><b>Where:</b> ${where}</p>
       ${b.how ? `<p class="lbl">How to get there · leave ${U.fmt(b.how.leave)}</p>${stepList(b.how.steps)}<button data-act="open" data-id="${b.how.leg}">Change how I get there</button>` : ''}
       ${p.type === 'addr' ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}" target="_blank" rel="noopener">Open in Maps</a>` : ''}
@@ -661,7 +666,7 @@ function setLegPref(leg, patch) {
 
 /** Change an event only inside the planner. Calendar events keep their edit across syncs. */
 function editEvent(e, patch) {
-  if (e.source === 'cal') {
+  if (e.source === 'cal' || e.source === 'manual') {
     if (!e.orig) e.orig = { title: e.title, start: e.start, end: e.end };
     e.edit = { ...(e.edit || {}), ...patch };
   }
@@ -1358,6 +1363,9 @@ const act = {
     editEvent(e, { title: $('#ee-t').value.trim() || e.title, start, end });
     closeSheet(); save(); replan({ ask: false });
   },
+  fix({ id }) { const b = getDay(curDay).plan?.blocks.find(x => x.id === id); if (!b) return; fixBlock(b, curDay, b.start); touch(); save(); closeSheet(); render(); toast('Kept here when replanning'); },
+  unfix({ id }) { const b = getDay(curDay).plan?.blocks.find(x => x.id === id); if (!b) return; unfixBlock(b, curDay); touch(); save(); closeSheet(); replan({ ask: false }); },
+  'ev-unmove'({ id }) { unmoveEvent(curDay, id); closeSheet(); touch(); save(); replan({ ask: false }); toast('Back where it was'); },
   'ev-reset'({ id }) { const e = findEv(id); Object.assign(e, e.orig || {}); delete e.edit; delete e.orig; closeSheet(); save(); replan({ ask: false }); },
   'ev-skip'({ id }) { const e = findEv(id); e.skip = !e.skip; closeSheet(); save(); replan({ ask: false }); },
   'ev-del'({ id }) { const d = getDay(curDay); d.events = d.events.filter(e => e.id !== id); closeSheet(); save(); replan({ ask: false }); },
@@ -1710,7 +1718,111 @@ const act = {
 };
 
 // ───────────────────────── events ─────────────────────────
+/* ---------- drag to move: long-press an event or task on the timeline ---------- */
+/** Move an event to another day: it's hidden on its own day and a copy lives on the new one (survives calendar syncs). */
+function moveEventDay(fromKey, e, toKey, start, end) {
+  if (e.movedFrom) { // already a moved copy
+    const home = e.movedFrom;
+    getDay(fromKey).events = getDay(fromKey).events.filter(x => x !== e);
+    if (toKey === home.key) { const o = getDay(home.key).events.find(x => x.id === home.id); if (o) { delete o.movedTo; editEvent(o, { start, end }); } return; }
+    getDay(toKey).events = getDay(toKey).events.filter(x => x.id !== e.id);
+    getDay(toKey).events.push({ ...e, start, end }); return;
+  }
+  e.movedTo = toKey;
+  const copy = { ...e, id: e.id + '@moved', source: 'moved', movedFrom: { key: fromKey, id: e.id, start: e.orig?.start ?? e.start }, start, end };
+  delete copy.movedTo; delete copy.edit; delete copy.orig;
+  getDay(toKey).events = getDay(toKey).events.filter(x => x.id !== copy.id);
+  getDay(toKey).events.push(copy);
+}
+function unmoveEvent(key, id) {
+  const c = getDay(key).events.find(x => x.id === id); if (!c?.movedFrom) return;
+  getDay(key).events = getDay(key).events.filter(x => x !== c);
+  const o = getDay(c.movedFrom.key).events.find(x => x.id === c.movedFrom.id);
+  if (o) { delete o.movedTo; if (o.orig) { Object.assign(o, o.orig); delete o.edit; delete o.orig; } }
+}
+/** Fixed blocks ("keep it here"): a task part is pinned on the task; a habit or meal is pinned for that day. */
+const pinKey = b => b.type === 'meal' ? 'meal:' + b.meal : 'task:' + b.taskId + (b.occ && b.occ !== 'pin' ? '#' + b.occ : '');
+const isFixed = (b, key = curDay) => b.type === 'task' && !findTask(b.taskId)?.habit ? b.occ === 'pin' : getDay(key).pins?.[pinKey(b)] != null;
+function fixBlock(b, key, start) {
+  if (b.type === 'task' && !findTask(b.taskId)?.habit) { const t = findTask(b.taskId); t.pin = { day: key, start, min: Math.round((b.end - b.start) / MIN) }; delete t.notBefore; }
+  else (getDay(key).pins ||= {})[pinKey(b)] = start;
+}
+function unfixBlock(b, key) {
+  if (b.type === 'task' && !findTask(b.taskId)?.habit) delete findTask(b.taskId).pin;
+  else if (getDay(key).pins) delete getDay(key).pins[pinKey(b)];
+}
+const fixBtn = b => isFixed(b) ? `<button class="on" data-act="unfix" data-id="${b.id}">Fixed here · let the planner move it</button>` : `<button data-act="fix" data-id="${b.id}">Keep it here when replanning</button>`;
+let drag = null, dragTimer = null, dragEatClick = false;
+const DRAG_PX_PER_5MIN = 7, DRAG_DAY_PX = 80;
+document.addEventListener('pointerdown', ev => {
+  const row = ev.target.closest('.timeline .row.event:not(.move), .timeline .row.task, .timeline .row.meal');
+  if (!row || ev.target.closest('.chk') || view !== 'today' || weekView) return;
+  const p = getDay(curDay).plan, b = p?.blocks.find(x => x.id === row.dataset.id);
+  if (!b || b.done || (b.type === 'task' && (!findTask(b.taskId) || findTask(b.taskId).done)) || (b.type === 'event' && !findEv(b.ev))) return;
+  const x0 = ev.clientX, y0 = ev.clientY;
+  clearTimeout(dragTimer);
+  const cancel = e2 => { if (!drag && (Math.abs(e2.clientX - x0) > 8 || Math.abs(e2.clientY - y0) > 8)) { clearTimeout(dragTimer); off(); } };
+  const off = () => { removeEventListener('pointermove', cancel); removeEventListener('pointerup', off); };
+  addEventListener('pointermove', cancel); addEventListener('pointerup', off);
+  dragTimer = setTimeout(() => {
+    off();
+    navigator.vibrate?.(15);
+    const badge = document.createElement('div'); badge.className = 'dragbadge'; document.body.appendChild(badge);
+    drag = { row, b, x0, y0, dMin: 0, dDay: 0, badge, key: curDay };
+    row.classList.add('dragging');
+    dragShow();
+  }, 450);
+});
+function dragShow() {
+  const { b, dMin, dDay, badge, key } = drag;
+  const k = U.addDays(key, dDay), s0 = U.at(k, new Date(b.start).toTimeString().slice(0, 5)) + dMin * MIN;
+  drag.to = { k, start: s0, end: s0 + (b.end - b.start) };
+  const dayOk = b.type === 'event' || (b.type === 'task' && !findTask(b.taskId)?.habit);
+  badge.innerHTML = `<b>${esc(U.dayLabel(k))} · ${U.fmt(s0)}</b><small>${dayOk ? 'Sideways: another day' : 'Up or down to change the time'}</small>`;
+}
+addEventListener('pointermove', ev => {
+  if (!drag) return;
+  ev.preventDefault();
+  const dy = ev.clientY - drag.y0, dx = ev.clientX - drag.x0;
+  drag.dMin = Math.round(dy / DRAG_PX_PER_5MIN) * 5;
+  const dd = Math.trunc(dx / DRAG_DAY_PX);
+  const dayOk = drag.b.type === 'event' || (drag.b.type === 'task' && !findTask(drag.b.taskId)?.habit); // habits and meals: same day only
+  drag.dDay = dayOk ? Math.max(U.todayKey() <= drag.key ? -U.daysBetween(U.todayKey(), drag.key) : 0, dd) : 0;
+  drag.row.style.transform = `translate(${Math.max(-40, Math.min(40, dx / 3))}px, ${dy}px)`;
+  dragShow();
+}, { passive: false });
+document.addEventListener('touchmove', ev => { if (drag) ev.preventDefault(); }, { passive: false });
+const dragEnd = () => {
+  clearTimeout(dragTimer);
+  if (!drag) return;
+  const { row, b, badge, to, key } = drag; drag = null;
+  badge.remove(); row.classList.remove('dragging'); row.style.transform = '';
+  dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
+  if (!to || (to.k === key && to.start === b.start)) return;
+  if (to.start < Date.now() - 5 * MIN) return toast("Can't move into the past");
+  let undo;
+  if (b.type === 'event') {
+    const e = findEv(b.ev);
+    const snap = JSON.stringify({ from: getDay(key).events, to: getDay(to.k).events });
+    undo = () => { const s = JSON.parse(snap); getDay(key).events = s.from; if (to.k !== key) getDay(to.k).events = s.to; };
+    if (to.k === key) editEvent(e, { start: to.start, end: to.end });
+    else moveEventDay(key, e, to.k, to.start, to.end);
+  } else {
+    const t = b.type === 'task' ? findTask(b.taskId) : null;
+    const old = JSON.stringify({ pin: t?.pin || null, pins: getDay(key).pins || {} });
+    undo = () => { const o = JSON.parse(old); if (t) { if (o.pin) t.pin = o.pin; else delete t.pin; } getDay(key).pins = o.pins; };
+    fixBlock(b, to.k, to.start);
+  }
+  touch(); save();
+  toast(`Moved to ${to.k === key ? '' : U.dayLabel(to.k).toLowerCase() + ' '}${U.fmt(to.start)}`, { label: 'Undo', fn: () => { undo(); touch(); save(); replan({ ask: false }); } });
+  if (to.k !== key) { curDay = to.k; scrollNow = true; }
+  replan({ ask: false });
+};
+addEventListener('pointerup', dragEnd);
+addEventListener('pointercancel', dragEnd);
+document.addEventListener('contextmenu', ev => { if (drag || ev.target.closest('.timeline .row')) ev.preventDefault(); });
 document.addEventListener('click', e => {
+  if (dragEatClick) { e.preventDefault(); e.stopPropagation(); return; }
   const el = e.target.closest('[data-act]');
   if (el?.dataset.act !== 'tip') $('#tipbox')?.remove();
   else e.preventDefault(); // a "?" inside a label shouldn't toggle the label's input

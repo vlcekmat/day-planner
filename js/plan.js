@@ -64,7 +64,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     .map(b => b.doneAt && b.doneAt > b.start && b.doneAt < b.end ? { ...b, end: Math.max(b.doneAt, b.start + 5 * MIN) } : b);
 
   const questions = [], warnings = [];
-  const timed = d.events.filter(e => !e.allDay).sort((a, b) => a.start - b.start);
+  const timed = d.events.filter(e => !e.allDay && !e.movedTo).sort((a, b) => a.start - b.start); // moved to another day: planned there
   const active = timed.filter(e => !e.skip);
 
   // time conflicts
@@ -197,7 +197,11 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     location: locText(e), place: placeFor(e).type, skip: !!e.skip, move: e.kind === 'move',
     mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks,
     // tasks you said can be done during this event (just today, or during every event with this name)
-    okTasks: [...(e.okTasks || []), ...S.tasks.filter(t => t.duringEv?.some(x => U.norm(x) === U.norm(e.title))).map(t => t.id)],
+    okTasks: [...(e.okTasks || []), ...S.tasks.filter(t => t.duringEv?.some(x => U.norm(x) === U.norm(e.title))).map(t => t.id),
+      ...S.tasks.filter(t => t.duringEv?.some(x => U.norm(x) === U.norm(e.title))).map(t => t.id + '#pin'),
+      // what you put at a time yourself may go there even during an event
+      ...Object.keys(d.pins || {}).filter(k => k.startsWith('task:')).map(k => k.slice(5)),
+      ...S.tasks.filter(t => t.pin?.day === key).map(t => t.id + '#pin')],
     how: hows[e.id] ? { leg: hows[e.id].id, leave: hows[e.id].start, mode: hows[e.id].mode, summary: hows[e.id].summary, steps: hows[e.id].steps, warn: hows[e.id].warn } : null,
   }));
 
@@ -229,6 +233,8 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     if (isToday && now > winEnd) { if (now < winEnd + 90 * MIN) winEnd = planStart + 60 * MIN; else continue; }
     let pref = U.at(key, c.at);
     if (m.k === 'breakfast' && ready && pref < ready.end && pref + c.dur * MIN > ready.start - 60 * MIN) pref = Math.max(pref, ready.start); // eat while getting ready
+    const mp = d.pins?.['meal:' + m.k]; // you fixed it at a time: it stays there
+    if (mp != null) { winStart = mp; winEnd = mp + (c.dur + 30) * MIN; pref = mp; }
     meals.push({ key: m.k, name: m.name, winStart, winEnd, pref, dur: c.dur * MIN, where: c.where?.key, must: !!(c.where && c.whereMust), needs: c.needs || [] });
   }
 
@@ -356,7 +362,9 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
         else if (r) { hx.beforeTasks = refTaskIds(r, t.id.split('#')[0]); hx.late = true; }
         else hx.drop = true;
       }
-      if (hw === 'at' && t.habit.at) { const a = U.at(key, t.habit.at); w.winStart = Math.max(w.winStart, a); w.winEnd = Math.min(w.winEnd, a + Math.max(30, t.min + 15) * MIN); hx.exact = true; }
+      const hp = t.habit ? d.pins?.['task:' + t.id] : null; // a habit you fixed at a time today
+      if (hp != null) { for (const x in hx) delete hx[x]; w.winStart = hp; w.winEnd = hp + (t.min + 30) * MIN; hx.exact = true; }
+      else if (hw === 'at' && t.habit.at) { const a = U.at(key, t.habit.at); w.winStart = Math.max(w.winStart, a); w.winEnd = Math.min(w.winEnd, a + Math.max(30, t.min + 15) * MIN); hx.exact = true; }
       // after a task / habit / meal
       const ar = t.afterRef;
       if (ar?.ref) {
