@@ -720,3 +720,7 @@ input[type=time]::-webkit-datetime-edit, input[type=date]::-webkit-datetime-edit
 .swipeacts .sw-del { background: var(--bad); }
 .swipeacts.full .sw-edit { flex-grow: 0; opacity: 0; padding: 0; }
 .swipeacts.full .sw-del { flex-grow: 1; text-align: right; padding-right: 22px; }
+/* while swiped, the row's right edge runs straight into the buttons */
+[data-swipe] { transition: border-radius .2s; }
+[data-swipe].swiping { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+.swipeacts .sw-edit { background: color-mix(in srgb, var(--muted) 80%, #000); }

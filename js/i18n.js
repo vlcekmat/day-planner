@@ -142,7 +142,8 @@ const CS = {
   'Moved. Change it again any time.': 'Přesunuto. Kdykoli to můžete změnit.', 'Backup restored': 'Záloha obnovena', 'That file is not a valid backup': 'Tento soubor není platná záloha',
   'Set your home address in Settings first': 'Nejdřív nastavte adresu domova v Nastavení', 'Type an address first': 'Nejdřív napište adresu', 'Type an address': 'Napište adresu',
   'Paste a key first': 'Nejdřív vložte klíč', 'No events found in that text': 'V textu nebyly nalezeny žádné události', 'No extra time': 'Bez rezervy',
-  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Wake up at': 'Vstávejte v', '1. Your home address': '1. Adresa domova', '2. Connect your Apple Calendar (one-time setup) in': '2. Připojte Apple Kalendář (jednorázově) v',
+  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Wake up at': 'Vstávejte v', 'Suggested bedtime': 'Doporučená večerka', 'Go to bed by': 'Jděte spát do', 'Sleep I need (hours)': 'Potřebuji spát (hodin)',
+  'Used when you have to get up earlier than usual: the evening before ends in time, with a suggested bedtime.': 'Použije se, když musíte vstávat dřív než obvykle: večer předtím skončí včas a dostanete doporučenou večerku.', '1. Your home address': '1. Adresa domova', '2. Connect your Apple Calendar (one-time setup) in': '2. Připojte Apple Kalendář (jednorázově) v',
   '3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).': '3. Volitelně: přidejte klíč Google Maps v Nastavení pro aktuální dopravu a spoje (jinak hrubý odhad).',
   '4. Add your tasks in the': '4. Přidejte úkoly na kartě', 'tab, then tap': 'a pak klepněte na', 'Go to': 'Jděte na', 'Address': 'Adresa',
   'APIs & Services → Library → enable': 'APIs & Services → Library → zapněte', 'Credentials → Create credentials →': 'Credentials → Create credentials →',
@@ -176,6 +177,7 @@ const DAYS = { Mon: 'po', Tue: 'út', Wed: 'st', Thu: 'čt', Fri: 'pá', Sat: 's
 const tdur = s => s.replace(/(\d+)h (\d+)m\b/g, '$1 h $2 min').replace(/(\d+)h\b/g, '$1 h');
 const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
 const RX = [
+  [/^tomorrow starts at (\d{1,2}:\d{2})$/, 'zítra vstáváte v $1'],
   [/^from (today|tomorrow|yesterday)$/, (m, d) => ({ today: 'z dneška', tomorrow: 'ze zítřka', yesterday: 'ze včerejška' })[d]],
   [/^(Car|Walk|Bike|Public transport) about (.+) \(rough estimate\)$/, (m, k, a) => `${{ Car: 'Autem', Walk: 'Pěšky', Bike: 'Na kole', 'Public transport': 'Hromadnou dopravou' }[k]} asi ${tdur(a)} (hrubý odhad)`],
   [/^and (\d+) more$/, 'a dalších $1'],

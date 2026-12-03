@@ -50,16 +50,28 @@ export function toRoute(p) {
 }
 const same = (a, b) => a && b && a.key === b.key;
 
+/** If tomorrow starts earlier than usual, the bedtime that still leaves enough sleep (null otherwise). */
+export function earlyBedtime(key) {
+  const st = S.settings, nx = S.days[U.addDays(key, 1)]?.plan;
+  if (!nx?.wake) return null;
+  const bed = nx.wake - (+st.sleepH || 8) * 3600e3;
+  let usual = U.at(key, st.dayEnd); if (usual <= U.at(key, st.dayStart)) usual += 864e5;
+  return bed < usual ? { bed, wake: nx.wake } : null;
+}
+
 export async function buildPlan(key, progress = () => {}, { dry = false } = {}) {
   const st = S.settings, d = getDay(key), now = Date.now(), today = U.todayKey(), isToday = key === today;
   const dayStart = U.at(key, st.dayStart);
   let dayEnd = U.at(key, st.dayEnd);
   if (dayEnd <= dayStart) dayEnd += 864e5;
   const planStart = isToday ? Math.max(dayStart, U.ceil5(now)) : key < today ? dayEnd : dayStart;
+  // an early start tomorrow: end today in time to get enough sleep
+  const early = earlyBedtime(key);
+  if (early && early.bed < dayEnd) dayEnd = Math.max(early.bed, dayStart + 3600e3);
   if (planStart > dayEnd) dayEnd = planStart;
 
   // what already happened stays as history
-  const history = (d.plan?.blocks || [])
+  const history = (isToday || key < today ? d.plan?.blocks || [] : []) // on later days nothing has happened yet
     .filter(b => b.start < planStart && ((b.type === 'travel' && b.end <= planStart) || ((b.type === 'task' || b.type === 'meal') && b.done)))
     .map(b => b.doneAt && b.doneAt > b.start && b.doneAt < b.end ? { ...b, end: Math.max(b.doneAt, b.start + 5 * MIN) } : b);
 
@@ -221,7 +233,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
   }
   if (wake) {
     const slept = wake - (U.at(U.addDays(key, -1), st.dayEnd) + (U.at(key, st.dayEnd) <= dayStart ? 864e5 : 0));
-    if (slept < 7 * 3600e3) warnings.push(`Only about ${U.dur(Math.round(slept / MIN))} of sleep before this day. Go to bed earlier the night before?`);
+    if (slept < Math.min(7, +st.sleepH || 8) * 3600e3 && key > today && !S.days[U.addDays(key, -1)]?.plan) warnings.push(`Only about ${U.dur(Math.round(slept / MIN))} of sleep before this day. Go to bed earlier the night before?`);
   }
 
   // meals

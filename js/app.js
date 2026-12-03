@@ -1,6 +1,6 @@
 import { S, save, saveNow, getDay, replaceAll } from './store.js';
 import * as U from './util.js';
-import { buildPlan, placeFor, locText, locKey, titleKey, mealList } from './plan.js';
+import { buildPlan, placeFor, locText, locKey, titleKey, mealList, earlyBedtime } from './plan.js';
 import { effortOf, freeGaps } from './planner.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
@@ -216,7 +216,10 @@ function planAhead() {
       const k = U.addDays(today, i), d = getDay(k);
       if (d.plan && !d.plan.stale) continue;
       if (i === 0 && curDay === today) continue; // today is planned in the foreground
+      const wasWake = d.plan?.wake;
       try { d.plan = await buildPlan(k, () => {}); } catch (e) { console.error(e); }
+      const pk = U.addDays(k, -1), pd = S.days[pk];
+      if (d.plan?.wake !== wasWake && pk > today && pd?.plan) pd.plan.stale = true; // the evening before needs a new bedtime
       if (stopAhead) break;
       saveNow();
       if (curDay === k && view === 'today' && !sheetOpen && !planning) render();
@@ -503,7 +506,7 @@ function renderToday() {
   const st = S.settings;
   let h = `<header class="top">
     <button class="nav" data-act="day" data-n="-1" aria-label="Previous day" ${curDay <= U.todayKey() ? 'disabled' : ''}>‹</button>
-    <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${new Date(U.at(curDay, '12:00')).toLocaleDateString(U.LOC, { day: 'numeric', month: 'long' })}</small></button>
+    <button class="ttl" data-act="goto-today"><b>${Math.abs(U.daysBetween(U.todayKey(), curDay)) <= 1 ? U.dayLabel(curDay) : (w => w.charAt(0).toUpperCase() + w.slice(1))(new Date(U.at(curDay, '12:00')).toLocaleDateString(U.LOC, { weekday: 'long' }))}</b><small>${new Date(U.at(curDay, '12:00')).toLocaleDateString(U.LOC, { day: 'numeric', month: 'long' })}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
@@ -535,6 +538,9 @@ function renderToday() {
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>
     ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due (by )?/, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
     ${tip('Free up time (skip or move something), make the task shorter, or move the deadline.')}</div>`;
+  const early = curDay >= U.todayKey() ? earlyBedtime(curDay) : null;
+  const bedAt = early ? Math.min(p.bedAt || Infinity, early.bed) : p.bedAt, bedLabel = early ? 'Suggested bedtime' : 'Bedtime';
+  if (early) h += `<div class="wake">Go to bed by <b>${U.fmt(early.bed)}</b> · tomorrow starts at ${U.fmt(early.wake)}</div>`;
   if (p.wake) h += `<div class="wake">Wake up at <b>${U.fmt(p.wake)}</b> · earlier than usual to get ready</div>`;
   if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
   if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
@@ -557,7 +563,7 @@ function renderToday() {
   const close = () => { const top = stack.pop(); h += `<div class="span-end"><span>${esc(top.title)} until ${U.fmt(top.end)}</span></div></div>`; };
   blocks.forEach((b, i) => {
     while (stack.length && b.start >= stack.at(-1).end) close();
-    if (!bedShown && p.bedAt && b.start >= p.bedAt && !stack.length) { h += mark('bed', 'Bedtime', p.bedAt); bedShown = true; }
+    if (!bedShown && bedAt && b.start >= bedAt && !stack.length) { h += mark('bed', bedLabel, bedAt); bedShown = true; }
     if (!nowPlaced && b.start > now) { h += nowLine(); nowPlaced = true; }
     if (cursor != null && b.start - cursor >= 10 * MIN && !b.skip) h += `<div class="free"><span>${U.fmt(cursor)}</span>Free · ${U.dur((b.start - cursor) / MIN)}</div>`;
     while (unb.length && unb[0].at <= b.start && !stack.length) h += unbMark(unb.shift());
@@ -570,7 +576,7 @@ function renderToday() {
   });
   while (stack.length) close();
   while (unb.length) h += unbMark(unb.shift());
-  if (!bedShown && p.bedAt) h += mark('bed', 'Bedtime', p.bedAt);
+  if (!bedShown && bedAt) h += mark('bed', bedLabel, bedAt);
   if (!nowPlaced && now < (p.dayEnd || 0) + 3 * 3600e3) h += nowLine();
   if (!p.blocks.length) h += `<p class="muted center">Nothing planned. Add tasks or events with the + button</p>`;
   h += '</div>';
@@ -1703,6 +1709,7 @@ function renderSettings() {
       <li>Paste it above. It gives live traffic for car trips and real timetables for public transport.</li></ol></details>
   </details>`,
     day: `<div class="two"><label>Usually wake up<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Bedtime<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
+    <label>Sleep I need (hours) ${tip('Used when you have to get up earlier than usual: the evening before ends in time, with a suggested bedtime.')}<input type="number" inputmode="decimal" step="0.5" min="4" max="12" ${bind('settings.sleepH', st.sleepH ?? 8)}></label>
     <div class="two"><label>Get ready before leaving home (min) ${tip("Kept free before your first trip of the day. If you have to leave early, the plan tells you when to wake up. Breakfast can happen in it.")}<input type="number" inputmode="numeric" ${bind('settings.prepMin', st.prepMin)}></label><label>Plan ahead (days)<input type="number" inputmode="numeric" ${bind('settings.planDays', st.planDays)}></label></div>`,
     breaks: `    <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
     <div class="two"><label>Break during a task every (min)<input type="number" inputmode="numeric" ${bind('settings.focusMin', st.focusMin)}></label><label>Break length (min)<input type="number" inputmode="numeric" ${bind('settings.pauseMin', st.pauseMin)}></label></div>
@@ -2305,7 +2312,7 @@ function swipeDelete(what) {
     touch(); save(); render();
   } });
 }
-// Swipe a row from right to left: part way reveals Edit and Delete, all the way deletes (with undo).
+// Swipe a row from right to left to reveal Edit and Delete; nothing happens until you tap one.
 const SW_BTN = 78, SW_EASE = 'cubic-bezier(.22,1,.36,1)';
 let swipe = null, swOpen = null;
 const swCanEdit = what => /^(task|item|meal):/.test(what);
@@ -2353,10 +2360,9 @@ addEventListener('pointermove', ev => {
   }
   ev.preventDefault();
   const w = swipe.el.offsetWidth;
-  swipe.dx = Math.max(-w, Math.min(0, dx));
+  const open = swipe.n * SW_BTN; // past the buttons it resists, like iOS
+  swipe.dx = Math.max(-w * 0.7, Math.min(0, dx < -open ? -open + (dx + open) / 3 : dx));
   swReveal(swipe, swipe.dx, false);
-  const full = -swipe.dx > w * 0.6;
-  if (full !== swipe.bg.classList.contains('full')) { swipe.bg.classList.toggle('full', full); if (full) navigator.vibrate?.(10); }
 }, { passive: false });
 document.addEventListener('touchmove', ev => { if (swipe?.on) ev.preventDefault(); }, { passive: false });
 const swipeEnd = () => {
@@ -2365,10 +2371,7 @@ const swipeEnd = () => {
   if (!s0.on) return;
   dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
   const w = s0.el.offsetWidth;
-  if (-s0.dx > w * 0.6) { // all the way: delete
-    swReveal(s0, -w - 20, true);
-    setTimeout(() => swipeDelete(s0.el.dataset.swipe), 200);
-  } else if (-s0.dx > 40) { // part way: stay open on Edit / Delete
+  if (-s0.dx > 40) { // part way: stay open on Edit / Delete
     swOpen = s0; s0.bg.classList.add('open'); swReveal(s0, -s0.n * SW_BTN, true);
   } else { swOpen = s0; swClose(); }
 };
