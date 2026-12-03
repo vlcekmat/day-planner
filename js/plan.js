@@ -54,7 +54,7 @@ const same = (a, b) => a && b && a.key === b.key;
 export function earlyBedtime(key) {
   const st = S.settings, nx = S.days[U.addDays(key, 1)]?.plan;
   if (!nx?.wake) return null;
-  const bed = nx.wake - (+st.sleepH || 8) * 3600e3;
+  const bed = Math.floor((nx.wake - (+st.sleepH || 8) * 3600e3) / 3e5) * 3e5; // on a 5-minute mark
   let usual = U.at(key, st.dayEnd); if (usual <= U.at(key, st.dayStart)) usual += 864e5;
   return bed < usual ? { bed, wake: nx.wake } : null;
 }
@@ -227,7 +227,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     let rs = firstLeg.start - prep;
     const before = active.filter(e => e.end <= firstLeg.start && e.end > rs).map(e => e.end);
     if (before.length) rs = Math.max(...before); // something at home right before you leave: get ready after it
-    if (rs < dayStart && !isToday) wake = rs;
+    if (rs < dayStart && !isToday) wake = rs = Math.floor(rs / 3e5) * 3e5; // early wake-up on a 5-minute mark
     const s0 = Math.max(rs, isToday ? planStart : rs);
     if (firstLeg.start - s0 >= 5 * MIN) ready = { type: 'ready', id: 'ready', title: 'Get ready', start: s0, end: firstLeg.start, mealsOk: true };
   }

@@ -539,8 +539,8 @@ function renderToday() {
     ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due (by )?/, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
     ${tip('Free up time (skip or move something), make the task shorter, or move the deadline.')}</div>`;
   const early = curDay >= U.todayKey() ? earlyBedtime(curDay) : null;
-  const bedAt = early ? Math.min(p.bedAt || Infinity, early.bed) : p.bedAt, bedLabel = early ? 'Suggested bedtime' : 'Bedtime';
-  if (early) h += `<div class="wake">Go to bed by <b>${U.fmt(early.bed)}</b> · tomorrow starts at ${U.fmt(early.wake)}</div>`;
+  // an early start tomorrow: the evening's bedtime mark says so (no banner, it belongs to the evening)
+  const bedAt = early ? Math.min(p.bedAt || Infinity, early.bed) : p.bedAt, bedLabel = early ? `Suggested bedtime · up at ${U.fmt(early.wake)} tomorrow` : 'Bedtime';
   if (p.wake) h += `<div class="wake">Wake up at <b>${U.fmt(p.wake)}</b> · earlier than usual to get ready</div>`;
   if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
   if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;

@@ -142,7 +142,35 @@ const CS = {
   'Moved. Change it again any time.': 'Přesunuto. Kdykoli to můžete změnit.', 'Backup restored': 'Záloha obnovena', 'That file is not a valid backup': 'Tento soubor není platná záloha',
   'Set your home address in Settings first': 'Nejdřív nastavte adresu domova v Nastavení', 'Type an address first': 'Nejdřív napište adresu', 'Type an address': 'Napište adresu',
   'Paste a key first': 'Nejdřív vložte klíč', 'No events found in that text': 'V textu nebyly nalezeny žádné události', 'No extra time': 'Bez rezervy',
-  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Wake up at': 'Vstávejte v', 'Suggested bedtime': 'Doporučená večerka', 'Go to bed by': 'Jděte spát do', 'Sleep I need (hours)': 'Potřebuji spát (hodin)',
+  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Wake up at': 'Vstávejte v', 'Clear': 'Vymazat', 'Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.': 'Takto lze sdílet jen kalendáře na iCloudu (ne ty „Na mém iPhonu“). Kdo má veřejný odkaz, kalendář uvidí, takže odkazy nikomu nedávejte; ukládají se jen v tomto telefonu.', "won't make it": 'nestihne se', 'No events yet': 'Zatím žádné události', 'By (optional)': 'Do (nepovinné)', 'Place': 'Místo',
+  "Demanding tasks get a longer break after them and aren't planned back to back.": 'Po náročných úkolech je delší pauza a neplánují se hned za sebou.', 'Task added': 'Úkol přidán', 'Habit added': 'Návyk přidán', 'Task paused': 'Úkol pozastaven', 'Planning…': 'Plánuji…', 'Syncing Apple Calendar…': 'Synchronizuji Apple Kalendář…', 'Quick check-in': 'Rychlá kontrola',
+  "What happened with these? Then I'll plan the rest of your day.": 'Co se s tímhle stalo? Pak naplánuji zbytek dne.', 'Still on it': 'Pořád na tom dělám', 'Partly': 'Částečně',
+  'No events today — planning tasks & meals': 'Dnes žádné události — plánuji úkoly a jídla', 'needs replan': 'potřebuje přeplánovat', 'deadline': 'termín', 'not today': 'dnes ne',
+  'More of your tasks fit today': 'Dnes se vejde víc úkolů', 'Free up time (skip or move something), make the task shorter, or move the deadline.': 'Uvolněte čas (něco vynechte nebo přesuňte), zkraťte úkol, nebo posuňte termín.',
+  'planner only': 'jen v plánovači', 'partly done': 'částečně hotovo', "Yes, that's right": 'Ano, správně', 'this event': 'tuto událost', 'Not done': 'Nehotovo', 'Not eaten': 'Nesnědeno',
+  'Unknown': 'Neznámé', 'from your calendar': 'z kalendáře', 'edited in planner': 'upraveno v plánovači', 'Back to the day': 'Zpět na den', "I'm going after all": 'Nakonec půjdu',
+  'only in the planner, your calendar stays as it is': 'jen v plánovači, kalendář zůstane, jak je', "There's no free time for it this day.": 'Tento den na to není volný čas.',
+  "There's no free time for it in the next days.": 'V příštích dnech na to není volný čas.', 'daily': 'denně', 'spread over days': 'rozloženo do více dní', 'blocked': 'blokováno',
+  'over several days': 'na více dní', 'in one go': 'najednou', 'Let the planner decide': 'Ať rozhodne plánovač', "Split only when it doesn't fit in one go": 'Rozdělit, jen když se nevejde najednou',
+  'In pieces': 'Po částech', 'Each at least 15 minutes': 'Každá aspoň 15 minut', 'A bit every day': 'Trochu každý den', 'Spread evenly until the deadline': 'Rovnoměrně až do termínu',
+  '1 hour a day': '1 hodinu denně', "I'll bring them": 'Vezmu je s sebou', "I'll bring it": 'Vezmu ji s sebou', 'Mark as something you can carry': 'Označit jako přenosné',
+  "Don't need them": 'Nepotřebuji je', "Don't need it": 'Nepotřebuji ji', 'Tell me more': 'Upřesnit', 'All set?': 'Je to tak?', 'Details': 'Podrobnosti', 'New': 'Nové', 'e.g. Stretch': 'např. Protáhnout se',
+  "Hard tasks get a longer break after them and aren't planned back to back. Auto: 1h 30m or longer counts as hard, 15 min or less as light.": 'Po náročných úkolech je delší pauza a neplánují se hned za sebou. Automaticky: 1 h 30 min a víc je náročné, 15 min a méně lehké.',
+  "Hints, not rules: the planner tries to follow them but plans it anyway when they don't fit.": 'Tipy, ne pravidla: plánovač se jimi snaží řídit, ale když to nejde, naplánuje to i tak.',
+  "Never planned before it. If it isn't planned that day, this waits.": 'Nikdy se neplánuje před tím. Pokud to ten den naplánované není, tohle počká.',
+  "A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.": 'Na místo, kde stejně nebudete, se naplánuje cesta, pokud možno po cestě jinam.',
+  "Not planned until it's unblocked: by you, at a date and time, or once another task is done (then it can follow right after it).": 'Neplánuje se, dokud se neodblokuje: vámi, k datu a času, nebo po dokončení jiného úkolu (pak může hned navázat).',
+  'At the top of my order': 'Na začátku mého pořadí', 'Make it a one-off task': 'Udělat z toho jednorázový úkol', 'Unnamed': 'Bez názvu', 'Place and items': 'Místo a věci',
+  'Add items in the Items tab': 'Přidejte věci na kartě Věci', 'Sync problem': 'Problém se synchronizací', 'No home address': 'Bez adresy domova', 'car': 'auto', 'no car': 'bez auta',
+  'live traffic': 'aktuální doprava', 'Not synced yet.': 'Zatím nesynchronizováno.', 'E.g. the train station or P+R where you park and continue by public transport.': 'Např. nádraží nebo P+R, kde zaparkujete a pokračujete hromadnou dopravou.',
+  "offline, can't check": 'offline, nelze ověřit', 'Add event': 'Přidat událost', 'Edit in planner': 'Upravit v plánovači', 'Type a station or address first': 'Nejdřív napište stanici nebo adresu',
+  "Tell the planner where you'll be from a certain time. It plans the trip there and fits tasks to that place. Nothing is added to your calendar.": 'Řekněte plánovači, kde budete od určitého času. Naplánuje cestu a přizpůsobí úkoly místu. Do kalendáře se nic nepřidá.',
+  'Clipboard not available — allow paste when asked': 'Schránka není dostupná — povolte vložení, až se zeptá', 'At home and portable unless you change it.': 'Doma a přenosné, dokud to nezměníte.',
+  'Copy failed — select the text manually': 'Kopírování selhalo — označte text ručně', 'Type a place or address': 'Napište místo nebo adresu',
+  'Add the relay address and at least one calendar link first': 'Nejdřív přidejte adresu relay a aspoň jeden odkaz na kalendář', 'Deleted': 'Smazáno',
+  'Sideways: another day': 'Do strany: jiný den', 'Up or down to change the time': 'Nahoru nebo dolů: jiný čas', "Can't move into the past": 'Nelze přesunout do minulosti',
+  'Finding your location…': 'Zjišťuji polohu…', 'Current location': 'Aktuální poloha', 'Leave now': 'Vyrazte teď', 'Travel home…': 'Cesta domů…', 'Fitting tasks…': 'Skládám úkoly…',
+  'only at home': 'jen doma', 'no time': 'bez času', 'another task': 'jiný úkol', 'something': 'něco', 'Trolleybus': 'Trolejbus', 'Ferry': 'Přívoz', 'Cable car': 'Lanovka', 'Funicular': 'Lanová dráha', 'Suggested bedtime': 'Doporučená večerka', 'Go to bed by': 'Jděte spát do', 'Sleep I need (hours)': 'Potřebuji spát (hodin)',
   'Used when you have to get up earlier than usual: the evening before ends in time, with a suggested bedtime.': 'Použije se, když musíte vstávat dřív než obvykle: večer předtím skončí včas a dostanete doporučenou večerku.', '1. Your home address': '1. Adresa domova', '2. Connect your Apple Calendar (one-time setup) in': '2. Připojte Apple Kalendář (jednorázově) v',
   '3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).': '3. Volitelně: přidejte klíč Google Maps v Nastavení pro aktuální dopravu a spoje (jinak hrubý odhad).',
   '4. Add your tasks in the': '4. Přidejte úkoly na kartě', 'tab, then tap': 'a pak klepněte na', 'Go to': 'Jděte na', 'Address': 'Adresa',
@@ -177,6 +205,15 @@ const DAYS = { Mon: 'po', Tue: 'út', Wed: 'st', Thu: 'čt', Fri: 'pá', Sat: 's
 const tdur = s => s.replace(/(\d+)h (\d+)m\b/g, '$1 h $2 min').replace(/(\d+)h\b/g, '$1 h');
 const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
 const RX = [
+  [/^(\d+) deadlines will be missed$/, (m, n) => +n < 5 ? `${n} termíny nebudou splněny` : `${n} termínů nebude splněno`],
+  [/^(\d+) events? in your calendar$/, (m, n) => `${n} ${+n === 1 ? 'událost' : +n < 5 ? 'události' : 'událostí'} v kalendáři`],
+  [/^(\d+) events? today$/, (m, n) => `dnes ${n} ${+n === 1 ? 'událost' : +n < 5 ? 'události' : 'událostí'}`],
+  [/^(\d+h(?: \d+m)?|\d+ min) from (\d{1,2}:\d{2})$/, (m, d, t) => `${tdur(d)} od ${t}`],
+  [/^(\d+) events? imported$/, (m, n) => `Importováno: ${n}`],
+  [/^(\d+) (tasks|habits) added$/, (m, n, k) => `Přidáno ${k === 'tasks' ? 'úkolů' : 'návyků'}: ${n}`],
+  [/^(\d+) tasks?$/, (m, n) => `${n} ${+n === 1 ? 'úkol' : +n < 5 ? 'úkoly' : 'úkolů'}`],
+  [/^(\d+) calendars?$/, (m, n) => `${n} ${+n === 1 ? 'kalendář' : +n < 5 ? 'kalendáře' : 'kalendářů'}`],
+  [/^(Bus|Tram|Metro|Train|Trolleybus|Ferry|Cable car|Funicular)\b(.*)$/, (m, k, r) => CS[k] + r.replace('(towards ', '(směr ')],
   [/^tomorrow starts at (\d{1,2}:\d{2})$/, 'zítra vstáváte v $1'],
   [/^from (today|tomorrow|yesterday)$/, (m, d) => ({ today: 'z dneška', tomorrow: 'ze zítřka', yesterday: 'ze včerejška' })[d]],
   [/^(Car|Walk|Bike|Public transport) about (.+) \(rough estimate\)$/, (m, k, a) => `${{ Car: 'Autem', Walk: 'Pěšky', Bike: 'Na kole', 'Public transport': 'Hromadnou dopravou' }[k]} asi ${tdur(a)} (hrubý odhad)`],
@@ -246,14 +283,68 @@ const RX = [
   [/^(.+) isn't planned yet$/, (m, d) => `${CS[d] || d} ještě není naplánován`],
 ];
 
+// Sentences with something inserted: {} in the English matches anything, {1}, {2}... put it back.
+// Inserted pieces are translated too when they're known words (meal names, today/tomorrow, durations).
+const DAYW = { today: 'dnes', tomorrow: 'zítra', yesterday: 'včera' };
+const word = x => CS[x] ?? DAYW[x] ?? (CS[x.charAt(0).toUpperCase() + x.slice(1)] != null && /^[a-z]/.test(x) ? CS[x.charAt(0).toUpperCase() + x.slice(1)].toLowerCase() : null);
+const sub = x => word(x) ?? (/^\d+h( \d+m)?$/.test(x) ? tdur(x) : null) ?? one(x) ?? x.replace(/ and /g, ' a ');
+const escRe = x => x.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+const PT = Object.entries({
+  "{}'s plan still shows the old version": 'Plán ještě ukazuje starou verzi',
+  "{} aren't at {}": '{1} nejsou tady: {2}', "{} isn't at {}": '{1} není tady: {2}', 'needs {}': 'potřebuje: {1}', 'only {}–{}': 'jen {1}–{2}',
+  'Directions to {}': 'Navigovat do: {1}', 'Directions from {}': 'Navigovat z: {1}', 'via {}': 'přes: {1}', 'Kept at {}': 'Uloženo: {1}', '{} remembered': 'zapamatováno: {1}',
+  'after “{}”': 'po „{1}“', 'after {}': 'po: {1}', 'before {}': 'před: {1}', '{} added': '{1} přidán', '{} paused': '{1} pozastaven',
+  '{} about {} (rough estimate)': '{1} asi {2} (hrubý odhad)', 'HTTP {}': 'HTTP {1}',
+  'Suggested bedtime · up at {} tomorrow': 'Doporučená večerka · zítra vstáváte v {1}',
+  'Calendar sync failed: {}': 'Synchronizace kalendáře selhala: {1}', 'Planning failed: {}': 'Plánování selhalo: {1}',
+  '{} more of your tasks fit today': 'Dnes se vejde o {1} víc úkolů',
+  'deadline passed: {}, {} left': 'termín vypršel: {1}, zbývá {2}', "{} doesn't fit before {}": '{1} se nevejde před {2}',
+  'Bring {} with you today': 'Dnes si vezměte: {1}', 'Where is “{}” today?': 'Kde je dnes „{1}“?',
+  "Can't find “{}” on the map": 'Nemůžu najít „{1}“ na mapě', '“{}” — the place I found is ~{} away. Is that right?': '„{1}“ — nalezené místo je ~{2} daleko. Je to správně?',
+  'Is “{}” the right place?': 'Je „{1}“ správné místo?', 'Can you do “{}” during “{}”?': 'Můžete dělat „{1}“ během „{2}“?',
+  'about {} min there by public transport': 'asi {1} min tam hromadnou dopravou',
+  'No free time for {}. Can you eat during “{}”?': 'Na jídlo ({1}) není volný čas. Můžete jíst během „{2}“?',
+  'Are you taking your {} with you today?': 'Berete si dnes s sebou: {1}?',
+  "Some tasks need it, and you'll have about {} free away from home.": 'Potřebují ji některé úkoly a mimo domov budete mít asi {1} volna.',
+  "You can't make “{}” on time": 'Na „{1}“ to nestihnete včas',
+  'Travel takes {} min but “{}” ends {} min before — ~{} min late.': 'Cesta trvá {1} min, ale „{2}“ končí jen {3} min předem — ~{4} min zpoždění.',
+  'Leave “{}” early': 'Odejít z „{1}“ dřív', '{} instead (arrive {})': '{1} místo toho (příjezd {2})', 'Skip “{}”': 'Vynechat „{1}“',
+  'Undo the move (back to {})': 'Vrátit přesun (zpět na {1})', 'Back to calendar version ({})': 'Zpět na verzi z kalendáře ({1})',
+  'Possible places for “{}” (I ask each day)': 'Možná místa pro „{1}“ (ptám se každý den)', 'Possible places for “{}”': 'Možná místa pro „{1}“',
+  'Move “{}”': 'Přesunout „{1}“', 'Arrive this much earlier. On top of your usual {} min for every trip (Settings).': 'Dorazíte o tolik dřív. Navíc k obvyklým {1} min u každé cesty (Nastavení).',
+  '{}× daily': '{1}× denně', 'only after {}': 'jen po: {1}', 'only before {}': 'jen před: {1}', 'ideally after {}': 'ideálně po: {1}', 'only at {}': 'jen v: {1}', 'ideally at {}': 'ideálně v: {1}',
+  'New item “{}” added, see Items': 'Nová věc „{1}“ přidána, najdete ji ve Věcech', '{}/day': '{1}/den', 'waiting: {}': 'čeká se: {1}',
+  'pieces of {}+ min': 'části od {1}+ min', '{} is a lot. How should it be done?': '{1} je hodně. Jak to udělat?',
+  'They stay at {}.': 'Zůstávají tady: {1}.', 'It stays at {}.': 'Zůstává tady: {1}.', 'Do it at {}': 'Udělat to tady: {1}',
+  '(originally {})': '(původně {1})', 'left out until {}': 'vynecháno do: {1}', 'set for {}': 'nastaveno na: {1}', 'Set for {} · tap to undo': 'Nastaveno na: {1} · klepnutím vrátíte',
+  '{} (event)': '{1} (událost)', '{} (asks each day)': '{1} (ptá se každý den)', 'synced {}': 'synchronizováno {1}', 'Synced {}': 'Synchronizováno {1}',
+  'Last sync problem: {}': 'Poslední problém se synchronizací: {1}', 'version {} is available': 'je dostupná verze {1}', 'Left out {}': 'Vynecháno {1}', 'planned from {}': 'naplánováno od: {1}',
+  'Moved to {}': 'Přesunuto na: {1}', 'Synced with problems: {}': 'Synchronizováno s problémy: {1}', 'Sync failed: {}': 'Synchronizace selhala: {1}',
+  'Key works, but route failed: {}': 'Klíč funguje, ale trasa selhala: {1}', 'Key works (Prague→Brno: {})': 'Klíč funguje (Praha→Brno: {1})',
+  'Travel to {}…': 'Cesta do: {1}…', 'Google Maps: {} — using rough estimates.': 'Google Maps: {1} — používám hrubý odhad.', "Couldn't find “{}” on the map.": 'Nelze najít „{1}“ na mapě.',
+  'No route found to {}.': 'Nenalezena trasa do: {1}.', 'Only about {} of sleep before this day. Go to bed earlier the night before?': 'Před tímto dnem jen asi {1} spánku. Jít večer předtím spát dřív?',
+  "{}: no free time when that's possible today": '{1}: dnes není volno v čase, kdy to jde', "only after “{}”, which isn't planned today": 'jen po „{1}“, které dnes není naplánované',
+  'waiting for “{}” to be done': 'čeká, až bude hotové „{1}“', 'overdue since {}': 'po termínu od: {1}', 'due {}: not enough free time before then': 'termín {1}: do té doby není dost volna',
+  "only after {} that isn't planned today": 'jen po: {1}, které dnes není naplánované', 'not enough time for a trip to {} in its allowed time': 'na cestu do: {1} není v povoleném čase dost času',
+  'Trip for {}…': 'Cesta kvůli: {1}…', "couldn't find “{}” on the map": 'nelze najít „{1}“ na mapě', 'no free time for a trip to {} and back': 'není volno na cestu do: {1} a zpět',
+  'Back to {}': 'Zpět do: {1}', '{} first, then {}': 'nejdřív {1}, pak {2}', 'No time for {} where you can have it': 'Na jídlo ({1}) není čas tam, kde to jde',
+  'No free time for {} in its window': 'Na jídlo ({1}) není volno v jeho čase', 'Park at {}': 'Parkování: {1}', 'Drive to {} ({})': 'Autem do: {1} ({2})',
+  'Pick up your car at {}': 'Vyzvednout auto: {1}', 'Drive from {} ({})': 'Autem z: {1} ({2})', '{} unblocked': '{1} odblokováno',
+}).sort((a, b) => b[0].replace(/\{\}/g, '').length - a[0].replace(/\{\}/g, '').length) // most specific first
+  .map(([en, cs]) => {
+    const quoted = en.split('{}').slice(0, -1).map((x, i) => x.endsWith('“')); // names in quotes are yours: keep them as typed
+    return [new RegExp('^' + en.split('{}').map(escRe).join('(.+?)') + '$'), (m, ...g) => cs.replace(/\{(\d)\}/g, (_, n) => quoted[n - 1] ? g[n - 1] : sub(g[n - 1]))];
+  });
+
 function one(t) {
   if (CS[t] != null) return CS[t];
+  for (const [re, f] of PT) if (re.test(t)) return t.replace(re, f);
   for (const [re, f] of RX) if (re.test(t)) return t.replace(re, f);
   // "· 30 min" / "30 min ·" pieces around tags
   const m = t.match(/^(·\s*)?(.+?)(\s*·)?$/);
   if (m && (m[1] || m[3])) { const r = one(m[2]); if (r != null) return (m[1] || '') + r + (m[3] || ''); }
   // lists of built-in names: "Breakfast, Lunch, Dinner"
-  if (t.includes(', ')) { const parts = t.split(', '); if (parts.every(x => CS[x] != null)) return parts.map(x => CS[x]).join(', '); }
+  if (t.includes(', ')) { const parts = t.split(', '), out = parts.map(x => one(x)); if (out.some(x => x != null)) return out.map((x, i) => x ?? parts[i]).join(', '); }
   return null;
 }
 /** Translate one piece of text (keeps surrounding spaces). */
