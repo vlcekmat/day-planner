@@ -373,3 +373,27 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .alarm .al small { display: block; color: var(--text); opacity: .8; font-size: 13px; }
 .alarm .al button { flex: none; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--bad); background: none; color: var(--bad); font-weight: 600; }
 .due.risk { background: var(--bad) !important; color: #fff !important; }
+/* week overview */
+.iconbtn { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0; }
+.iconbtn svg { width: 21px; height: 21px; }
+.week { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-bottom: 80px; }
+.wday { padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+.wday.cur { border-color: var(--accent); }
+.wday.none { opacity: .75; border-style: dashed; }
+.wh { display: flex; align-items: baseline; gap: 8px; }
+.wh b { font-size: 16px; }
+.wh small { color: var(--muted); font-size: 13px; }
+.wh em { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
+.wbar { position: relative; height: 14px; margin: 9px 0 7px; border-radius: 7px; background: color-mix(in srgb, var(--muted) 12%, transparent); overflow: hidden; }
+.wbar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.wbar i.event { background: var(--event); }
+.wbar i.travel { background: var(--travel); }
+.wbar i.task { background: var(--task); }
+.wbar i.meal { background: var(--meal); }
+.wbar i.fun, .wbar i.task.fun { background: var(--fun); }
+.wbar i.ready { background: var(--muted); opacity: .5; }
+.ws { font-size: 13px; color: var(--muted); }
+.ws .bad, .bad { color: var(--bad); }
+.wt { font-size: 13px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wscale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 0 14px; }
+.kind { margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }

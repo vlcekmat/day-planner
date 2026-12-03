@@ -289,10 +289,12 @@ export async function buildPlan(key, progress = () => {}) {
     if (w === 'wake') return wakeAt + 30 * MIN > planStart;
     return true;
   };
-  const followIds = t => {
-    const a = t.habit?.after; if (!a) return [];
-    return S.tasks.filter(x => x.id !== t.id && !x.done && (a.startsWith('cat:') ? x.cat === a.slice(4) : x.id === a)).map(x => x.id);
-  };
+  // what a habit (or task) is tied to: 'meal:lunch', 'ev:Gym', 'cat:work', 'task:<id>' (or a bare task id from before)
+  const parseRef = r => { if (!r) return null; const i = r.indexOf(':'); return i < 0 ? { kind: 'task', id: r } : { kind: r.slice(0, i), id: r.slice(i + 1) }; };
+  const refTaskIds = (r, self) => S.tasks.filter(x => x.id !== self && !x.done && (r.kind === 'cat' ? x.cat === r.id : x.id === r.id)).map(x => x.id);
+  const refEvents = r => active.filter(e => e.kind !== 'move' && !e.skip && U.norm(e.title) === U.norm(r.id));
+  const leaveFor = e => legs.find(l => l.leg === e.id)?.start ?? e.start; // "before the gym" = before you leave for it
+  const followIds = t => { const r = parseRef(t.habit?.after); return r && (r.kind === 'cat' || r.kind === 'task') ? refTaskIds(r, t.id.split('#')[0]) : []; };
   // soft preferences: a preferred day coming up soon (and before any deadline) is worth waiting for
   const PREF_DAYS = { wd: [1, 2, 3, 4, 5], we: [0, 6] };
   const prefDays = t => { const d = t.pref?.days; return !d ? null : Array.isArray(d) ? (d.length ? d : null) : PREF_DAYS[d]; };
@@ -309,7 +311,14 @@ export async function buildPlan(key, progress = () => {}) {
   const TOD = { morning: ['06:00', '12:00'], midday: ['11:00', '14:00'], afternoon: ['12:00', '17:00'], evening: ['17:00', '23:59'] };
   // a habit can happen several times a day (e.g. brush teeth after waking and before bed): one entry per moment
   const whens = t => { const w = t.habit?.when; return Array.isArray(w) ? (w.length ? w : ['']) : [w || '']; };
-  const pool = S.tasks.flatMap(t => !t.habit ? [t] : whens(t).length > 1
+  // a part you moved to a set time ("pin"): that part goes exactly there, the rest is planned as usual
+  const pinOk = t => t.pin && !t.habit && !t.done && t.pin.day >= today;
+  const pool = S.tasks.flatMap(t => pinOk(t) ? (() => {
+      const m = Math.min(t.pin.min || t.remaining, t.remaining), rest = { ...t, remaining: t.remaining - m, spread: t.spread };
+      const out = rest.remaining >= 1 ? [rest] : [];
+      if (t.pin.day === key) out.push({ ...t, id: t.id + '#pin', remaining: m, _pin: true, spread: false });
+      return out;
+    })() : !t.habit ? [t] : whens(t).length > 1
     ? whens(t).map(a => ({ ...t, id: t.id + '#' + a, habit: { ...t.habit, when: a } }))
     : [{ ...t, habit: { ...t.habit, when: whens(t)[0] } }]);
   const tasks = pool
@@ -328,16 +337,36 @@ export async function buildPlan(key, progress = () => {}) {
       if (t.block?.kind === 'until' && (t.block.until || today) === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
       const dep = t.block?.kind === 'task' ? S.tasks.find(x => x.id === t.block.task) : null;
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
+      const pinned = !!t._pin;
+      if (pinned) { w.winStart = t.pin.start; w.winEnd = t.pin.start + Math.max(t.remaining, 5) * MIN + 30 * MIN; }
       const hw = t.habit?.when, hx = {};
       if (hw === 'wake') { w.winStart = Math.max(w.winStart, wakeAt); w.winEnd = Math.min(w.winEnd, wakeAt + 60 * MIN); hx.morning = true; }
       if (hw === 'bed') { w.winStart = Math.max(w.winStart, dayEnd - 90 * MIN); hx.late = true; }
       if (hw === 'home') { w.winStart = Math.max(w.winStart, homeAt); w.winEnd = Math.min(w.winEnd, homeAt + 60 * MIN); }
-      if (hw === 'after') hx.follows = followIds(t);
+      if (hw === 'after') {
+        const r = parseRef(t.habit.after);
+        if (r?.kind === 'meal') hx.afterMeal = r.id;
+        else if (r?.kind === 'ev') { const es = refEvents(r); if (es.length) { const e0 = Math.min(...es.map(e => effEnd[e.id] ?? e.end)); w.winStart = Math.max(w.winStart, e0); w.winEnd = Math.min(w.winEnd, e0 + 90 * MIN); } else hx.drop = true; }
+        else hx.follows = followIds(t);
+      }
+      if (hw === 'before') {
+        const r = parseRef(t.habit.before);
+        if (r?.kind === 'meal') { hx.beforeMeal = r.id; hx.late = true; }
+        else if (r?.kind === 'ev') { const es = refEvents(r); if (es.length) { const e0 = Math.min(...es.map(leaveFor)); w.winEnd = Math.min(w.winEnd, e0); w.winStart = Math.max(w.winStart, e0 - 90 * MIN); hx.late = true; } else hx.drop = true; }
+        else if (r) { hx.beforeTasks = refTaskIds(r, t.id.split('#')[0]); hx.late = true; }
+        else hx.drop = true;
+      }
+      if (hw === 'at' && t.habit.at) { const a = U.at(key, t.habit.at); w.winStart = Math.max(w.winStart, a); w.winEnd = Math.min(w.winEnd, a + Math.max(30, t.min + 15) * MIN); hx.exact = true; }
       // after a task / habit / meal
       const ar = t.afterRef;
       if (ar?.ref) {
         const [kind, rid] = ar.ref.split(':');
         if (kind === 'meal') { if (!d.meals[rid] && st.meals[rid]?.on) hx.afterRef = { meal: rid, must: !!ar.must }; }
+        else if (kind === 'ev') {
+          const es = refEvents({ id: rid });
+          if (es.length) hx.afterRef = { at: Math.min(...es.map(e => effEnd[e.id] ?? e.end)), must: !!ar.must };
+          else if (ar.must) hx.drop = true; // only after an event that isn't on today
+        }
         else {
           const rt = S.tasks.find(x => x.id === rid);
           const doneNow = !rt || rt.done || (rt.habit && Object.keys(d.habits || {}).some(k => k.split('#')[0] === rid));
@@ -346,8 +375,8 @@ export async function buildPlan(key, progress = () => {}) {
       }
       if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
-      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
-        splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
+      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : pinned ? t.remaining : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, first: !!t.first || pinned || !!hx.exact, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i,
+        splittable: !pinned && ((st.split && t.remaining >= 45) || !!t.spread), where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,
         withTask: t.withTask && S.tasks.some(x => x.id === t.withTask && !x.done) ? t.withTask : undefined,
@@ -384,7 +413,9 @@ export async function buildPlan(key, progress = () => {}) {
   const listed = new Set(tasks.map(t => t.id));
   for (let i = tasks.length - 1; i >= 0; i--) {
     const t = tasks[i];
+    if (t.drop) { tasks.splice(i, 1); continue; }
     if (t.follows) { t.follows = t.follows.filter(id => listed.has(id)); if (!t.follows.length) tasks.splice(i, 1); }
+    else if (t.beforeTasks) { t.beforeTasks = t.beforeTasks.filter(id => listed.has(id)); if (!t.beforeTasks.length) tasks.splice(i, 1); }
   }
   if (ready) ready.okTasks = tasks.filter(t => t.morning).map(t => t.id);
 

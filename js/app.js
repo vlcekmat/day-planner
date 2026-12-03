@@ -1,7 +1,7 @@
 import { S, save, saveNow, getDay, replaceAll } from './store.js';
 import * as U from './util.js';
 import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
-import { effortOf } from './planner.js';
+import { effortOf, freeGaps } from './planner.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleOption, removeTitleOption, placeLabel, eventRule } from './plan.js';
@@ -255,13 +255,53 @@ function render() {
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
 }
 
+let weekView = false;
+const WEEK_ICON = svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/>');
+function renderWeek() {
+  const today = U.todayKey(), st = S.settings, n = Math.max(7, +st.planDays || 7), risks = deadlineRisks();
+  const dt = (k, o) => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, o);
+  const wname = (k, i) => i < 2 ? U.dayLabel(k) : dt(k, { weekday: 'long' }).replace(/^./, c => c.toUpperCase());
+  const short = k => dt(k, { day: 'numeric', month: 'short' });
+  const H0 = 6, H1 = 24, pct = (k, t) => Math.max(0, Math.min(100, ((t - U.at(k, '00:00')) / 3600e3 - H0) / (H1 - H0) * 100));
+  let h = `<header class="top"><button class="nav" data-act="week-toggle" aria-label="Back to the day">‹</button>
+    <div class="ttl"><b>Week</b><small>${esc(short(today))} – ${esc(short(U.addDays(today, n - 1)))}</small></div>
+    <button class="pill" data-act="replan-all" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan all</button></header>`;
+  if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
+  if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>${risks.map(({ t }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${esc(dueText(t))}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}</div>`;
+  h += '<div class="week">';
+  for (let i = 0; i < n; i++) {
+    const k = U.addDays(today, i), d = S.days[k], p = d?.plan;
+    const evs = (d?.events || []).filter(e => !e.allDay && e.kind !== 'move' && !e.skip);
+    if (!p) {
+      h += `<div class="wday none" data-act="week-day" data-k="${k}"><div class="wh"><b>${esc(wname(k, i))}</b><small>${esc(short(k))}</small></div>
+        <div class="ws">Not planned yet · ${evs.length} event${evs.length === 1 ? '' : 's'}</div></div>`;
+      continue;
+    }
+    const sum = type => p.blocks.filter(b => b.type === type && !b.skip).reduce((a, b) => a + (b.end - b.start) / MIN, 0);
+    let s0 = U.at(k, st.dayStart), e0 = U.at(k, st.dayEnd); if (e0 <= s0) e0 += 864e5;
+    const free = freeGaps(s0, e0, p.blocks.filter(b => !b.skip && b.type !== 'break')).filter(g => g.end - g.start >= 10 * MIN).reduce((a, g) => a + (g.end - g.start) / MIN, 0);
+    const bars = p.blocks.filter(b => !b.skip && ['event', 'travel', 'task', 'meal', 'fun', 'ready'].includes(b.type))
+      .map(b => `<i class="${b.type}${b.fun ? ' fun' : ''}" style="left:${pct(k, b.start)}%;width:${Math.max(0.6, pct(k, b.end) - pct(k, b.start))}%"></i>`).join('');
+    const due = risks.filter(r => r.t.due === k).length, un = (p.unplaced || []).length;
+    const tasks = p.blocks.filter(b => b.type === 'task').map(b => b.title).filter((x, j, a) => a.indexOf(x) === j);
+    h += `<div class="wday${k === curDay ? ' cur' : ''}" data-act="week-day" data-k="${k}">
+      <div class="wh"><b>${esc(wname(k, i))}</b><small>${esc(short(k))}</small>${p.stale ? '<em>needs replan</em>' : ''}</div>
+      <div class="wbar">${bars}</div>
+      <div class="ws">${evs.length} event${evs.length === 1 ? '' : 's'} · tasks ${U.dur(sum('task'))} · free ${U.dur(free)}${un ? ` · <b class="bad">${un} didn't fit</b>` : ''}${due ? ` · <b class="bad">deadline</b>` : ''}</div>
+      ${tasks.length ? `<div class="wt">${tasks.slice(0, 4).map(esc).join(', ')}${tasks.length > 4 ? ` +${tasks.length - 4}` : ''}</div>` : ''}</div>`;
+  }
+  h += `<div class="wscale"><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>`;
+  main.innerHTML = h;
+}
 function renderToday() {
+  if (weekView) return renderWeek();
   const d = getDay(curDay), p = d.plan, now = Date.now(), isToday = curDay === U.todayKey();
   const st = S.settings;
   let h = `<header class="top">
     <button class="nav" data-act="day" data-n="-1" aria-label="Previous day">‹</button>
     <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
+    <button class="iconbtn" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
   </header>`;
 
@@ -455,13 +495,14 @@ function openBlock(b) {
   const time = `${U.fmt(b.start)} – ${U.fmt(b.end)} · ${U.dur((b.end - b.start) / MIN)}`;
   if (b.type === 'task') {
     const t = findTask(b.taskId);
-    openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${time}${t && !t.done ? ` · ${U.dur(t.remaining)} left in total` : ''}</p>
+    openSheet(`<p class="kind">${t?.habit ? 'Habit' : 'Task'}</p><h3>${esc(b.title)}</h3><p class="muted">${time}${t && !t.done ? ` · ${U.dur(t.remaining)} left in total` : ''}</p>
       <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not done' : '✓ Done'}</button>
       ${t ? `<p class="lbl">Needs more time?</p><div class="chips"><button data-act="more" data-id="${b.id}" data-m="15">+15 min</button><button data-act="more" data-id="${b.id}" data-m="30">+30 min</button><button data-act="more" data-id="${b.id}" data-m="60">+1 h</button></div>
+      <button data-act="mv-open" data-kind="task" data-id="${t.id}">Can it move to another time?</button>
       <button data-act="snooze" data-id="${t.id}">Not today — move to tomorrow</button>
       <button data-act="edit-task" data-id="${t.id}">Edit task…</button>` : ''}`);
   } else if (b.type === 'meal') {
-    openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${time}</p>
+    openSheet(`<p class="kind">Meal</p><h3>${esc(b.title)}</h3><p class="muted">${time}</p>
       <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not eaten' : '✓ Eaten'}</button>
       <button data-act="skip-meal" data-k="${b.meal}">Skip ${esc(b.title.toLowerCase())} today</button>`);
   } else if (b.type === 'event') {
@@ -469,9 +510,10 @@ function openBlock(b) {
     const p = placeFor(e);
     const where = p.type === 'online' ? 'Online / no travel' : p.type === 'same' ? 'Same place as before' : p.type === 'home' ? 'Home' : p.type === 'addr' ? '' + esc(p.address) : 'Unknown';
     const now = Date.now(), running = curDay === U.todayKey() && e.start <= now && now < e.end;
-    openSheet(`<h3>${esc(e.title)}</h3><p class="muted">${U.fmt(e.start)} – ${U.fmt(e.end)}${e.source === 'manual' ? ' · added manually' : ''}${e.edit ? ' · edited in planner' : ''}</p>
+    openSheet(`<p class="kind">Event${e.source === 'cal' ? ' · from your calendar' : ''}</p><h3>${esc(e.title)}</h3><p class="muted">${U.fmt(e.start)} – ${U.fmt(e.end)}${e.source === 'manual' ? ' · added manually' : ''}${e.edit ? ' · edited in planner' : ''}</p>
       ${running ? `<button class="primary" data-act="ev-finish" data-id="${e.id}">Finished now</button>
         <div class="chips"><button data-act="ev-extend" data-id="${e.id}" data-m="15">Running late +15 min</button><button data-act="ev-extend" data-id="${e.id}" data-m="30">+30 min</button></div>` : ''}
+      <button data-act="mv-open" data-kind="ev" data-id="${e.id}">Can it move to another time?</button>
       <button data-act="ev-edit" data-id="${e.id}">Edit in planner (name, time)</button>
       ${e.edit ? `<button data-act="ev-reset" data-id="${e.id}">Back to calendar version (${esc(e.orig?.title || '')} ${e.orig ? U.fmt(e.orig.start) + '–' + U.fmt(e.orig.end) : ''})</button>` : ''}
       <p><b>Where:</b> ${where}</p>
@@ -492,6 +534,40 @@ function openBlock(b) {
   }
 }
 
+/** Free times on a planned day where something of this length fits (not counting the thing itself). */
+function freeSlots(k, durMin, isSelf) {
+  const p = S.days[k]?.plan; if (!p) return [];
+  const st = S.settings, now = Date.now(), len = durMin * MIN;
+  let s0 = U.at(k, st.dayStart), e0 = U.at(k, st.dayEnd);
+  if (e0 <= s0) e0 += 864e5;
+  if (k === U.todayKey()) s0 = Math.max(s0, U.ceil5(now));
+  const busy = p.blocks.filter(b => !b.skip && b.type !== 'break' && !isSelf(b));
+  const here = p.blocks.filter(isSelf).map(b => b.start);
+  const out = [];
+  for (const g of freeGaps(s0, e0, busy)) {
+    const a = U.ceil5(g.start);
+    if (g.end - a < len) continue;
+    out.push(a);
+    if (g.end - len - a >= 90 * MIN) out.push(Math.floor((g.end - len) / (5 * MIN)) * 5 * MIN); // also late in a long gap
+  }
+  return out.filter(t => !here.some(h => Math.abs(h - t) < 15 * MIN)).slice(0, 5); // not where it already is
+}
+/** "Can it move to another time?" Offer times where it fits; the choice is remembered and can be changed again. */
+function openMove(kind, id) {
+  const ev = kind === 'ev' ? findEv(id) : null, t = kind === 'task' ? findTask(id) : null;
+  const blk = getDay(curDay).plan?.blocks.find(b => kind === 'ev' ? b.ev === id : b.taskId === id);
+  const durMin = ev ? (ev.end - ev.start) / MIN : t ? Math.min(t.remaining, blk ? (blk.end - blk.start) / MIN : t.remaining) : 30;
+  const isSelf = b => kind === 'ev' ? b.ev === id || b.leg === id : b.taskId === id;
+  const days = kind === 'ev' ? [curDay] : Array.from({ length: 4 }, (_, i) => U.addDays(curDay < U.todayKey() ? U.todayKey() : curDay, i)).filter(k => !t?.due || k <= t.due);
+  const groups = days.map(k => ({ k, times: freeSlots(k, durMin, isSelf) })).filter(g => g.times.length);
+  const title = ev ? ev.title : t?.title || '';
+  openSheet(`<p class="kind">${ev ? 'Event' : t?.habit ? 'Habit' : 'Task'}</p><h3>Move “${esc(title)}”</h3><p class="muted">${U.dur(durMin)}${ev?.source === 'cal' ? ' · only in the planner, your calendar stays as it is' : ''}</p>
+    ${groups.length ? groups.map(g => `<p class="lbl">${esc(U.dayLabel(g.k))}</p><div class="chips">${g.times.map(st => `<button data-act="mv-pick" data-kind="${kind}" data-id="${id}" data-k="${g.k}" data-s="${st}" data-m="${durMin}">${U.fmt(st)}–${U.fmt(st + durMin * MIN)}</button>`).join('')}</div>`).join('')
+      : `<p>There's no free time for it${kind === 'ev' ? ' this day' : ' in the next days'}.</p>`}
+    ${t?.pin ? `<button data-act="mv-unpin" data-id="${id}">Let the planner choose again</button>` : ''}
+    ${ev?.edit ? `<button data-act="ev-reset" data-id="${id}">Back to the calendar's time</button>` : ''}`);
+}
+
 const stepList = steps => `<ol class="route">${(steps || []).map(st => `<li class="st-${st.type}">${esc(st.text)}</li>`).join('')}</ol>`;
 
 function openTravel(b) {
@@ -504,7 +580,7 @@ function openTravel(b) {
     ? `<a class="btn" href="${navUrl(b.from, { address: b.via.address }, b.from && b.via && b.steps?.[0]?.type === 'car' ? 'car' : 'transit')}" target="_blank" rel="noopener">Directions to ${esc(b.via.name || b.via.address)}</a>
        <a class="btn" href="${navUrl({ address: b.via.address }, b.to, b.steps?.at(-1)?.type === 'car' ? 'car' : 'transit')}" target="_blank" rel="noopener">Directions from ${esc(b.via.name || b.via.address)}</a>`
     : `<a class="btn primary" href="${navUrl(b.from, b.to, b.mode)}" target="_blank" rel="noopener">Open directions in Google Maps</a>`;
-  openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${esc(b.from?.label || '')} → ${esc(b.to?.label || '')}</p>
+  openSheet(`<p class="kind">Trip</p><h3>${esc(b.title)}</h3><p class="muted">${esc(b.from?.label || '')} → ${esc(b.to?.label || '')}</p>
     ${b.warn ? `<p class="bad">${esc(b.warn)}</p>` : ''}
     <p class="lbl">Your route · leave ${U.fmt(b.start)} ${b.est ? tip('Times are rough estimates. Add a Google Maps key in Settings for live traffic and timetables.') : ''}</p>${stepList(b.steps)}
     ${nav}
@@ -551,18 +627,15 @@ const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name |
 /** A small "?" that shows a hint on tap; hints stay out of sight otherwise. */
 const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" aria-label="Help">?</button>`;
 
-const HABIT_WHEN = [['', 'Any time'], ['wake', 'After waking up'], ['bed', 'Before bed'], ['home', 'Arriving home'], ['after', 'After a task']];
+const HABIT_WHEN = [['', 'Any time'], ['wake', 'After waking up'], ['bed', 'Before bed'], ['home', 'Arriving home'], ['after', 'After…'], ['before', 'Before…'], ['at', 'At a set time']];
 const habitWhens = t => { const w = t.habit?.when; return Array.isArray(w) ? w : w ? [w] : []; };
 /** Key for "done today": one per moment when a habit happens several times a day. */
 const habitKey = (t, occ) => habitWhens(t).length > 1 && occ != null ? t.id + '#' + occ : t.id;
 function habitText(t, occ) {
   const h = t.habit; if (!h) return '';
   const ws = occ != null ? [occ] : habitWhens(t);
-  const name = w => {
-    if (w !== 'after') return HABIT_WHEN.find(([v]) => v === w)?.[1].toLowerCase() || '';
-    const a = h.after || '';
-    return 'after ' + (a.startsWith('cat:') ? (cats().find(c => c.id === a.slice(4))?.name || '?') + ' tasks' : findTask(a)?.title || 'a task');
-  };
+  const name = w => w === 'after' ? 'after ' + (refName(h.after) || '…') : w === 'before' ? 'before ' + (refName(h.before) || '…')
+    : w === 'at' ? 'at ' + (h.at || '…') : HABIT_WHEN.find(([v]) => v === w)?.[1].toLowerCase() || '';
   const parts = ws.filter(Boolean).map(name);
   return (habitWhens(t).length > 1 ? `${habitWhens(t).length}× daily` : 'daily') + (parts.length ? ' · ' + parts.join(', ') : '');
 }
@@ -847,18 +920,27 @@ const prefTod = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) 
 const prefDays = t => { const d = t.pref?.days; return !d ? [] : Array.isArray(d) ? d : d === 'we' ? [0, 6] : [1, 2, 3, 4, 5]; };
 function refName(ref) {
   if (!ref) return '';
-  const [k, id] = ref.split(':');
-  return k === 'meal' ? (MEALS.find(m => m.k === id)?.name || id) : findTask(id)?.title || '?';
+  const i = ref.indexOf(':'), k = i < 0 ? 'task' : ref.slice(0, i), id = i < 0 ? ref : ref.slice(i + 1);
+  if (k === 'meal') return MEALS.find(m => m.k === id)?.name || id;
+  if (k === 'ev') return id;
+  if (k === 'cat') return 'any ' + (cats().find(c => c.id === id)?.name || '?') + ' task';
+  return findTask(id)?.title || '?';
+}
+/** Pick a meal, event, habit, task or category to tie something to. */
+function refOptions(cur, selfId, { cats: withCats = false } = {}) {
+  const others = S.tasks.filter(x => !x.done && x.id !== selfId);
+  const opt = (v, l) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
+  const evs = eventTitles();
+  return `<optgroup label="Meals">${MEALS.map(m => opt('meal:' + m.k, m.name)).join('')}</optgroup>
+    ${evs.length ? `<optgroup label="Events">${evs.map(e => opt('ev:' + e, e)).join('')}</optgroup>` : ''}
+    ${others.some(x => x.habit) ? `<optgroup label="Habits">${others.filter(x => x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
+    ${others.some(x => !x.habit) ? `<optgroup label="Tasks">${others.filter(x => !x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
+    ${withCats ? `<optgroup label="Any task in a category">${cats().map(c => opt('cat:' + c.id, 'Any ' + c.name + ' task')).join('')}</optgroup>` : ''}`;
 }
 /** A picker for "after a task / habit / meal". */
 function afterSelect(t, must) {
   const cur = t.afterRef && !!t.afterRef.must === must ? t.afterRef.ref : '';
-  const others = S.tasks.filter(x => !x.done && x.id !== t.id);
-  const opt = (v, l) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
-  return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}">${opt('', must ? 'Only after: nothing' : 'Ideally after: nothing')}
-    <optgroup label="Meals">${MEALS.map(m => opt('meal:' + m.k, m.name)).join('')}</optgroup>
-    ${others.some(x => x.habit) ? `<optgroup label="Habits">${others.filter(x => x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
-    ${others.some(x => !x.habit) ? `<optgroup label="Tasks">${others.filter(x => !x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}</select>`;
+  return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}"><option value="">${must ? 'Only after: nothing' : 'Ideally after: nothing'}</option>${refOptions(cur, t.id)}</select>`;
 }
 function prefText(t) {
   const out = [], tod = prefTod(t), d = prefDays(t);
@@ -890,6 +972,7 @@ function openTaskEdit(t) {
     }).join('')}</div>`;
 
   openSheet(`<div class="tedit">
+    <p class="kind">${hab ? 'Habit' : 'Task'}</p>
     <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
 
@@ -901,7 +984,9 @@ function openTaskEdit(t) {
 
     ${hab ? `<section><p class="lbl">Habit ${tip('Comes back every day, or on the days set under Rules. Ticking it off counts for that day only.')}</p>
     <div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${v ? (habitWhens(t).includes(v) ? 'on' : '') : (!habitWhens(t).length ? 'on' : '')}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${habitWhens(t).includes('after') ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>` : ''}
+    ${habitWhens(t).includes('after') ? `<p class="lbl">After</p><select class="habref" data-id="${id}" data-k="after"><option value="">After what?</option>${refOptions(t.habit.after && !t.habit.after.includes(':') ? 'task:' + t.habit.after : t.habit.after, id, { cats: true })}</select>` : ''}
+    ${habitWhens(t).includes('before') ? `<p class="lbl">Before</p><select class="habref" data-id="${id}" data-k="before"><option value="">Before what?</option>${refOptions(t.habit.before, id, { cats: true })}</select>` : ''}
+    ${habitWhens(t).includes('at') ? `<div class="times due2"><label>At a set time<input type="time" id="thtime" data-id="${id}" value="${t.habit.at || ''}"></label></div>` : ''}</section>` : ''}
 
     <div class="grps">
     ${hab ? '' : grp('due', 'Deadline', dueSum, `
@@ -954,9 +1039,10 @@ function openTaskEdit(t) {
       ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}`}`,
       tip('Strict: the planner never breaks these.'))}
 
-    ${grp('more', 'More', later ? 'not today' : '', `
+    ${grp('more', 'More', [later && 'not today', t.pin && `set for ${U.dayLabel(t.pin.day).toLowerCase()} ${U.fmt(t.pin.start)}`].filter(Boolean).join(' · '), `
       <div class="chips">${hab ? '' : later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
         ${hab ? '' : `<button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button>`}
+        ${t.pin ? `<button class="on" data-act="mv-unpin" data-id="${id}">Set for ${esc(U.dayLabel(t.pin.day).toLowerCase())} ${U.fmt(t.pin.start)} · tap to undo</button>` : ''}
         <button data-act="thabit" data-id="${id}" data-v="${hab ? '' : 'habit'}">${hab ? 'Make it a one-off task' : 'Make it a habit'}</button></div>`)}
     </div>
 
@@ -1000,6 +1086,7 @@ function openItem(i) {
   const places = [{ key: 'home', label: 'Home' }, ...knownPlaces(), ...Object.entries(S.itemPlaces || {}).map(([key, label]) => ({ key, label }))]
     .filter((p, j, a) => a.findIndex(x => x.key === p.key) === j);
   openSheet(`<div class="tedit">
+    <p class="kind">Item</p>
     <input type="text" class="ttl-in" id="iname" data-i="${i}" value="${esc(th.name)}" placeholder="Item name">
     <section><p class="lbl">Kept at ${tip('Where the item normally is. Tasks needing it can be done there.')}</p>
     <div class="chips">${places.map(p => `<button class="${at.includes(p.key) ? 'on' : ''}" data-act="item-at" data-i="${i}" data-k="${esc(p.key)}" data-l="${esc(p.label)}">${esc(p.label)}</button>`).join('')}</div>
@@ -1338,6 +1425,21 @@ const act = {
     if (!Object.keys(t.pref).length) delete t.pref;
     touch(); refreshTaskEdit(t);
   },
+  'mv-open'({ kind, id }) { openMove(kind, id); },
+  'mv-pick'({ kind, id, k, s: st, m }) {
+    const start = +st;
+    if (kind === 'ev') { const e = findEv(id); editEvent(e, { start, end: start + (e.end - e.start) }); toast('Moved. Change it again any time.'); }
+    else { const t = findTask(id); t.pin = { day: k, start, min: +m }; delete t.notBefore; toast(`Moved to ${U.dayLabel(k).toLowerCase()} ${U.fmt(start)}`); }
+    closeSheet(); touch(); save(); replan({ ask: false });
+  },
+  'mv-unpin'({ id }) { const t = findTask(id); delete t.pin; touch(); closeSheet(); replan({ ask: false }); },
+  'replan-all'() {
+    for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
+    if (weekView) { const k = U.todayKey(); if (curDay < k) curDay = k; }
+    replan({ ask: false }); toast('Replanning the whole week');
+  },
+  'week-toggle'() { weekView = !weekView; scrollNow = !weekView; render(); window.scrollTo(0, 0); },
+  'week-day'({ k }) { curDay = k; weekView = false; scrollNow = true; render(); refreshIfStale(); if (!getDay(k).plan && k >= U.todayKey()) replan(); },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
   thwhen({ id, v }) {
     const t = findTask(id), cur = habitWhens(t);
@@ -1577,6 +1679,16 @@ function onBind(e) {
     if (el.value) t.afterRef = { ref: el.value, must: !!el.dataset.must };
     else if (t.afterRef && !!t.afterRef.must === !!el.dataset.must) delete t.afterRef;
     touch(); refreshTaskEdit(t); return;
+  }
+  if (el.classList?.contains('habref')) {
+    if (e.type !== 'change') return;
+    const t = findTask(el.dataset.id); if (!t?.habit) return;
+    t.habit[el.dataset.k] = el.value || undefined; touch(); refreshTaskEdit(t); return;
+  }
+  if (el.id === 'thtime') {
+    if (e.type !== 'change') return;
+    const t = findTask(el.dataset.id); if (!t?.habit) return;
+    t.habit.at = el.value || undefined; touch(); return;
   }
   if (el.id === 'thafter') { if (e.type !== 'change') return; const t = findTask(el.dataset.id); if (t?.habit) { t.habit.after = el.value || undefined; touch(); } return; }
   if (el.id === 'tevtitle' || el.id === 'twith') {

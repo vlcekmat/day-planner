@@ -118,9 +118,10 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   const hardEnds = [];
   // a task waiting for another one goes right after it in the queue, and can only start once it's done
   for (const t of [...queue]) {
-    if (!t.follows?.length) continue;
+    const refs = t.follows?.length ? t.follows : t.beforeTasks;
+    if (!refs?.length) continue;
     queue.splice(queue.indexOf(t), 1);
-    const last = Math.max(...t.follows.map(id => queue.findIndex(x => x.id === id)));
+    const last = Math.max(...refs.map(id => queue.findIndex(x => x.id === id)));
     queue.splice(last + 1, 0, t);
   }
   for (const t of [...queue]) {
@@ -167,6 +168,14 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       }
     }
     let from = t.winStart ?? -Infinity;
+    // habits around a meal or right before a task
+    if (t.afterMeal || t.beforeMeal || t.beforeTasks?.length) {
+      const ref = t.afterMeal ? blocks.filter(b => b.meal === t.afterMeal) : t.beforeMeal ? blocks.filter(b => b.meal === t.beforeMeal)
+        : blocks.filter(b => b.type === 'task' && t.beforeTasks.includes(String(b.taskId).split('#')[0]));
+      if (!ref.length) continue; // not happening today
+      if (t.afterMeal) { from = Math.max(from, Math.min(...ref.map(b => b.end))); t.winEnd = Math.min(t.winEnd ?? Infinity, from + 90 * MIN); }
+      else { const s0 = Math.min(...ref.map(b => b.start)); t.winEnd = Math.min(t.winEnd ?? Infinity, s0); from = Math.max(from, s0 - 90 * MIN); }
+    }
     if (t.follows?.length) {
       // right after the first of those tasks that got planned
       const ends = t.follows.map(id => blocks.filter(b => String(b.taskId).split('#')[0] === id && b.type === 'task')).filter(x => x.length).map(x => Math.max(...x.map(b => b.end)));
@@ -190,6 +199,8 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       if (ref.length) {
         const e = Math.max(...ref.map(b => b.end));
         if (t.afterRef.must) from = Math.max(from, e); else t.softFrom = e;
+      } else if (t.afterRef.at) {
+        if (t.afterRef.must) from = Math.max(from, t.afterRef.at); else t.softFrom = t.afterRef.at;
       } else if (t.afterRef.must && t.afterRef.task) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterRef.task, sameDay: true }); continue; }
     }
     let gs = splitByZones(gaps('task', t.id), zones)
