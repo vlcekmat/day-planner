@@ -292,8 +292,21 @@ export async function buildPlan(key, progress = () => {}) {
     const a = t.habit?.after; if (!a) return [];
     return S.tasks.filter(x => x.id !== t.id && !x.done && (a.startsWith('cat:') ? x.cat === a.slice(4) : x.id === a)).map(x => x.id);
   };
+  // soft preferences: a preferred day coming up soon (and before any deadline) is worth waiting for
+  const PREF_DAYS = { wd: [1, 2, 3, 4, 5], we: [0, 6] };
+  const offDay = t => t.pref?.days && !PREF_DAYS[t.pref.days].includes(weekday);
+  const waitForPrefDay = t => {
+    if (t.habit || !offDay(t) || t.first) return false;
+    for (let i = 1; i <= 6; i++) {
+      const k = U.addDays(key, i);
+      if (PREF_DAYS[t.pref.days].includes(new Date(U.at(k, '12:00')).getDay())) return !t.due || t.due >= k;
+    }
+    return false;
+  };
+  const TOD = { morning: ['06:00', '12:00'], midday: ['11:00', '14:00'], afternoon: ['12:00', '17:00'], evening: ['17:00', '23:59'] };
   const tasks = S.tasks
     .filter(t => !t.days?.length || t.days.includes(weekday))
+    .filter(t => !waitForPrefDay(t))
     .filter(habitOk)
     .filter(t => !t.evRel || evMatch(t).length)
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && (t.habit || t.remaining - (reserved[t.id] || 0) >= 1) && !blockedToday(t))
@@ -312,7 +325,9 @@ export async function buildPlan(key, progress = () => {}) {
       if (hw === 'bed') { w.winStart = Math.max(w.winStart, dayEnd - 90 * MIN); hx.late = true; }
       if (hw === 'home') { w.winStart = Math.max(w.winStart, homeAt); w.winEnd = Math.min(w.winEnd, homeAt + 60 * MIN); }
       if (hw === 'after') hx.follows = followIds(t);
-      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), habit: !!t.habit, ...hx, order: i, first: !!t.first,
+      if (t.pref?.tod) { hx.prefStart = U.at(key, TOD[t.pref.tod][0]); hx.prefEnd = U.at(key, TOD[t.pref.tod][1]); }
+      if (offDay(t)) hx.offDay = true;
+      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,

@@ -348,3 +348,19 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .mealmore[open] summary::before { transform: rotate(90deg); }
 .mealmore .seg { margin-top: 6px; }
 .seg.mode { margin: 0 0 10px; }
+/* task editor groups */
+.grps { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.grp { border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.grp > summary { list-style: none; display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 6px; padding: 12px 14px; cursor: pointer; }
+.grp > summary::-webkit-details-marker { display: none; }
+.grp > summary b { font-weight: 600; }
+.grp > summary > span { justify-self: end; color: var(--muted); font-size: 13px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; min-width: 0; }
+.grp > summary > span::after { content: '›'; display: inline-block; margin-left: 8px; transition: transform .15s; }
+.grp[open] > summary > span::after { transform: rotate(90deg); }
+.grp > summary .tip { width: 22px; height: 22px; font-size: 12px; }
+.grp .gbody { padding: 0 14px 14px; }
+.grp .gbody > .lbl:first-child { margin-top: 0; }
+.tedit .grp { margin: 0; }
+.tedit .grp > summary { display: flex; margin: 0; font-size: 15px; color: var(--text); }
+.tedit .grp > summary b { color: var(--text); font-size: 15px; font-weight: 600; }
+.tedit .grp > summary > span { margin-left: auto; padding-left: 10px; }

@@ -72,6 +72,7 @@ const svg = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" st
 const ICONS = {
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   tasks: svg('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12l1.5 1.5 2.5-3M3.5 17.5l1.5 1.5 2.5-3"/>'),
+  habits: svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/><path d="M9 12l2 2 4-4"/>'),
   items: svg('<path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7"/><rect x="4" y="7" width="16" height="14" rx="4"/><path d="M4 13h16M10 13v2.5h4V13"/>'),
   settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
@@ -210,10 +211,10 @@ function handleHash() {
 // ───────────────────────── views ─────────────────────────
 function render() {
   const n = S.tasks.filter(t => !t.done && !t.habit).length;
-  $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
+  $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['habits', ICONS.habits, 'Habits'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view !== 'today';
-  if (view === 'today') renderToday(); else if (view === 'tasks') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
+  if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
 }
 
 function renderToday() {
@@ -521,6 +522,7 @@ function habitText(t) {
 function constraintText(t) {
   const parts = [];
   if (t.habit) parts.push(habitText(t));
+  parts.push(...prefText(t));
   if (daysText(t)) parts.push(daysText(t));
   if (t.evRel) parts.push(`${t.evRel.when} ${t.evRel.title}`);
   if (t.duringEv?.length) parts.push('during ' + t.duringEv.join(', '));
@@ -534,7 +536,7 @@ function constraintText(t) {
 function addTasks(text, opts = {}) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
-    let days = null, evRel = null, duringEv = null, habit = null;
+    let days = null, evRel = null, duringEv = null, habit = null, pref = null;
     let where = null, cat = null, after = null, before = null, due = null, dueTime = null, perDay = null, spread = false; const needs = [];
     const hm = (h, m) => `${String(+h).padStart(2, '0')}:${m || '00'}`;
     let txt = raw
@@ -546,6 +548,7 @@ function addTasks(text, opts = {}) {
         spread = true; perDay = Math.round(parseFloat(n.replace(',', '.')) * (u.toLowerCase() === 'h' ? 60 : 1)); return sp;
       })
       .replace(/(^|\s)(?:spread|daily)(?=\s|$)/iu, (_, sp) => { spread = true; return sp; })
+      .replace(/(^|\s)(?:ideally |preferably )?(?:in the |at )(morning|midday|noon|afternoon|evening|night)(?=\s|$)/iu, (_, sp, w) => { pref = { tod: { noon: 'midday', night: 'evening' }[w.toLowerCase()] || w.toLowerCase() }; return sp; })
       .replace(/(^|\s)(?:every ?day|daily habit|habit)(?=\s|$)/iu, (_, sp) => { habit ||= {}; return sp; })
       .replace(/(^|\s)(?:before bed|at bedtime|evening routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'bed' }; return sp; })
       .replace(/(^|\s)(?:after waking( up)?|after wake ?up|morning routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'wake' }; return sp; })
@@ -588,7 +591,7 @@ function addTasks(text, opts = {}) {
     if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
     S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
       ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}),
-      ...(days ? { days } : {}), ...(evRel ? { evRel } : {}), ...(habit ? { habit } : {}), ...(duringEv ? { duringEv } : {}),
+      ...(days ? { days } : {}), ...(evRel ? { evRel } : {}), ...(habit ? { habit } : {}), ...(pref ? { pref } : {}), ...(duringEv ? { duringEv } : {}),
       ...(due ? { due } : {}), ...(dueTime ? { dueTime } : {}), ...(spread ? { spread } : {}), ...(perDay ? { perDay } : {}) });
     n++;
   }
@@ -728,12 +731,11 @@ function renderTasks() {
   const count = f => active.filter(f).length;
   const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ['due', 'Due soon', count(dueSoon)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
-  const modeSeg = `<div class="seg mode">${[['tasks', 'Tasks'], ['habits', 'Habits']].map(([v, l]) => `<button class="${(tv.mode || 'tasks') === v ? 'on' : ''}" data-act="tmode" data-v="${v}">${l}</button>`).join('')}</div>`;
-  if (tv.mode === 'habits') {
+  const modeSeg = '';
+  if (view === 'habits') {
     const all = S.tasks.filter(t => t.habit && !t.done);
     const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
     main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t.id)).length} of ${all.length} done today</small></div></header>
-      ${modeSeg}
       <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a habit" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip('<b>5m</b> time needed<br><b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekdays</b>, <b>weekend</b>, <b>after gym</b>')}</div>
       ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => (t.habit.when || '') === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
     const ta = $('#newtask');
@@ -741,8 +743,8 @@ function renderTasks() {
     return;
   }
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
-    ${modeSeg}
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>habit</b>, <b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>in the morning</b> / <b>afternoon</b> / <b>evening</b> (a preference)<br><b>habit</b>, <b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
@@ -788,75 +790,102 @@ function refreshTaskEdit(t) {
 }
 const editing = () => sheetOpen && !!$('#ttitle');
 
+const TOD = [['', 'Any time'], ['morning', 'Morning'], ['midday', 'Midday'], ['afternoon', 'Afternoon'], ['evening', 'Evening']];
+const editOpen = new Set();
+document.addEventListener('toggle', e => { const g = e.target.dataset?.g; if (g) e.target.open ? editOpen.add(g) : editOpen.delete(g); }, true);
+function prefText(t) {
+  const p = t.pref || {}, out = [];
+  if (p.tod) out.push('ideally ' + TOD.find(([v]) => v === p.tod)[1].toLowerCase());
+  if (p.days) out.push(p.days === 'we' ? 'ideally weekends' : 'ideally weekdays');
+  return out;
+}
+let editId = null;
 function openTaskEdit(t) {
-  const w = t.where, pr = priOf(t), id = t.id;
+  if (editId !== t.id) { editOpen.clear(); editId = t.id; }
+  const w = t.where, pr = priOf(t), id = t.id, hab = !!t.habit;
   const custom = w?.address && !knownPlaces().some(p => p.key === w.key) ? [{ key: w.key, label: w.label, address: w.address }] : [];
   const later = t.notBefore && t.notBefore > U.todayKey();
-  const presets = [['', '', 'Any time'], ['', '12:00', 'Morning'], ['12:00', '17:00', 'Afternoon'], ['17:00', '', 'Evening']];
-  const isPreset = presets.some(([a, b]) => (t.after || '') === a && (t.before || '') === b);
+  const grp = (g, title, sum, body, hint = '') => `<details class="grp" data-g="${g}" ${editOpen.has(g) ? 'open' : ''}><summary><b>${title}</b>${hint}<span>${sum ? esc(sum) : 'None'}</span></summary><div class="gbody">${body}</div></details>`;
+
+  // summaries of what's set inside each group
+  const effTxt = t.effort ? EFF[t.effort] : '';
+  const dur = [...(t.duringEv || []), ...(t.withTask ? ['with ' + (findTask(t.withTask)?.title || '?')] : [])];
+  const prefSum = [...prefText(t), effTxt && effTxt.toLowerCase(), dur.length ? 'during ' + dur.join(', ') : ''].filter(Boolean).join(' · ');
+  const ruleSum = [t.after && 'from ' + t.after, t.before && 'by ' + t.before, t.onDay && 'on ' + U.dayLabel(t.onDay), daysText(t),
+    t.evRel && `${t.evRel.when} ${t.evRel.title}`, w && 'at ' + w.label, ...(t.needs || []).map(n => (S.settings.things || []).find(x => x.id === n)?.name).filter(Boolean),
+    t.block && blockText(t)].filter(Boolean).join(' · ');
+  const dueSum = [t.due && dueText(t), t.spread && perDayText(t)].filter(Boolean).join(' · ');
+
+  const effort = isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['light', 'normal', 'hard'].map(v => {
+      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: dailyMin(t) * MIN }) === v;
+      return `<button class="${(t.effort === v || guess) ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${t.effort === v ? '' : v}">${EFF[v]}${guess ? ' (auto)' : ''}</button>`;
+    }).join('')}</div>`;
+
   openSheet(`<div class="tedit">
     <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
 
-    <section><p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back. If you don't choose, long tasks (1h 30m+) count as hard and short ones (15 min or less) as light.")}</p>
-    ${isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['light', 'normal', 'hard'].map(v => {
-      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: dailyMin(t) * MIN }) === v;
-      return `<button class="${(t.effort === v || guess) ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${t.effort === v ? '' : v}">${EFF[v]}${guess ? ' (auto)' : ''}</button>`;
-    }).join('')}</div>`}</section>
+    <section><p class="lbl">Time needed${t.remaining !== t.min && !hab ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
 
     <section><p class="lbl">Category</p>
     <div class="chips">${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
       <button class="ghost" data-act="tcat-new" data-id="${id}">+ New</button></div></section>
 
-    <section><p class="lbl">Time needed${t.remaining !== t.min ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
+    ${hab ? `<section><p class="lbl">Habit ${tip('Comes back every day, or on the days set under Rules. Ticking it off counts for that day only.')}</p>
+    <div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${(t.habit.when || '') === v ? 'on' : ''}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${t.habit.when === 'after' ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>` : ''}
 
-    <section><p class="lbl">Deadline ${tip('Never planned after the deadline. The closer it gets, the higher the task moves: due today counts above High.')}</p>
-    <div class="chips">${[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['fri', 'Friday'], ['sun', 'Sunday']].map(([w, l]) => { const k = parseDay(w); return `<button class="${t.due === k ? 'on' : ''}" data-act="tdue" data-id="${id}" data-v="${k}">${l}</button>`; }).join('')}
-      ${t.due ? `<button class="ghost" data-act="tdue" data-id="${id}" data-v="">No deadline</button>` : ''}</div>
-    <div class="times due2"><label>Date<input type="date" id="tdue" data-id="${id}" value="${t.due || ''}"></label><label>Time<input type="time" id="tduetime" data-id="${id}" value="${t.dueTime || ''}"></label></div></section>
+    <div class="grps">
+    ${hab ? '' : grp('due', 'Deadline', dueSum, `
+      <div class="chips">${[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['fri', 'Friday'], ['sun', 'Sunday']].map(([w, l]) => { const k = parseDay(w); return `<button class="${t.due === k ? 'on' : ''}" data-act="tdue" data-id="${id}" data-v="${k}">${l}</button>`; }).join('')}
+        ${t.due ? `<button class="ghost" data-act="tdue" data-id="${id}" data-v="">No deadline</button>` : ''}</div>
+      <div class="times due2"><label>Date<input type="date" id="tdue" data-id="${id}" value="${t.due || ''}"></label><label>Time<input type="time" id="tduetime" data-id="${id}" value="${t.dueTime || ''}"></label></div>
+      <p class="lbl">Several days ${tip('Work on it a bit each day instead of all at once. With a deadline, Auto splits the time evenly until then; without one, 1h a day.')}</p>
+      <div class="chips"><button class="${!t.spread ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="">One go</button>${[['auto', 'Auto'], [30, '30 min/day'], [60, '1h/day'], [120, '2h/day']].map(([v, l]) =>
+        `<button class="${t.spread && String(t.perDay || 'auto') === String(v) ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>`, tip('Never planned after the deadline. The closer it gets, the higher it moves.'))}
 
-    <section><p class="lbl">Several days ${tip('Work on it a bit each day instead of all at once. With a deadline, Auto splits the time evenly until then; without one, 1h a day.')}</p>
-    <div class="chips"><button class="${!t.spread ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="">One go</button>${[['auto', 'Auto'], [30, '30 min/day'], [60, '1h/day'], [120, '2h/day']].map(([v, l]) =>
-      `<button class="${t.spread && String(t.perDay || 'auto') === String(v) ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></section>
+    ${grp('pref', 'Preferences', prefSum, `
+      <p class="lbl">Time of day</p>
+      <div class="chips">${TOD.map(([v, l]) => `<button class="${(t.pref?.tod || '') === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="tod" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">Days</p>
+      <div class="chips">${[['', 'Any day'], ['wd', 'Weekdays'], ['we', 'Weekends']].map(([v, l]) => `<button class="${(t.pref?.days || '') === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="days" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back.")}</p>
+      ${effort}
+      <p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or a task to do it alongside (e.g. a podcast while cleaning).')}</p>
+      <div class="chips">${[...new Set([...(t.duringEv || []), ...eventTitles().slice(0, 8)])].map(x => `<button class="${t.duringEv?.includes(x) ? 'on' : ''}" data-act="tduring" data-id="${id}" data-v="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="muted small">No events yet</span>'}</div>
+      <select id="twith" data-id="${id}"><option value="">Alongside a task: none</option>${S.tasks.filter(x => !x.done && x.id !== id && x.withTask !== id).map(x => `<option value="${x.id}" ${t.withTask === x.id ? 'selected' : ''}>Alongside: ${esc(x.title)}</option>`).join('')}</select>`,
+      tip('Hints, not rules: the planner tries to follow them but plans it anyway when they don\'t fit.'))}
 
-    <section><p class="lbl">Blocked ${tip("A blocked task isn't planned until it's unblocked: by you, at a date and time, or once another task is done (then it can follow right after it).")}</p>
-    <div class="chips">${[['', 'No'], ['manual', 'Until I unblock'], ['until', 'Until a date'], ['task', 'Until a task is done']].map(([v, l]) =>
-      `<button class="${(t.block?.kind || '') === v ? 'on' : ''}" data-act="tblock" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${t.block?.kind === 'manual' ? `<input type="text" id="tbnote" data-id="${id}" value="${esc(t.block.note || '')}" placeholder="Waiting for… (optional)">` : ''}
-    ${t.block?.kind === 'until' ? `<div class="times due2"><label>Date<input type="date" id="tbuntil" data-id="${id}" value="${t.block.until || ''}"></label><label>Time<input type="time" id="tbtime" data-id="${id}" value="${t.block.untilTime || ''}"></label></div>` : ''}
-    ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>
+    ${grp('rules', 'Rules', ruleSum, `
+      <p class="lbl">Time</p>
+      <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
+        <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
+        ${hab ? '' : `<label class="full">Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label>`}</div>
+      <p class="lbl">Days</p>
+      <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...(t.days || [])].sort().join() === v ? 'on' : ''}" data-act="tdays" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">Around an event ${tip('E.g. after Gym, or before Work. Only planned on days with that event.')}</p>
+      <div class="chips">${[['', 'No'], ['after', 'After'], ['before', 'Before']].map(([v, l]) => `<button class="${(t.evRel?.when || '') === v ? 'on' : ''}" data-act="tevrel" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
+      <p class="lbl">Where ${tip("A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.")}</p>
+      <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
+      <div class="addr"><input type="text" id="tplace" placeholder="Other place or address"><button data-act="twhere-new" data-id="${id}">Set</button></div>
+      <p class="lbl">Items needed</p>
+      <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
+      <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${id}">Add</button></div>
+      ${hab ? '' : `<p class="lbl">Blocked ${tip("Not planned until it's unblocked: by you, at a date and time, or once another task is done (then it can follow right after it).")}</p>
+      <div class="chips">${[['', 'No'], ['manual', 'Until I unblock'], ['until', 'Until a date'], ['task', 'Until a task is done']].map(([v, l]) =>
+        `<button class="${(t.block?.kind || '') === v ? 'on' : ''}" data-act="tblock" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      ${t.block?.kind === 'manual' ? `<input type="text" id="tbnote" data-id="${id}" value="${esc(t.block.note || '')}" placeholder="Waiting for… (optional)">` : ''}
+      ${t.block?.kind === 'until' ? `<div class="times due2"><label>Date<input type="date" id="tbuntil" data-id="${id}" value="${t.block.until || ''}"></label><label>Time<input type="time" id="tbtime" data-id="${id}" value="${t.block.untilTime || ''}"></label></div>` : ''}
+      ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}`}`,
+      tip('Strict: the planner never breaks these.'))}
 
-    <section><p class="lbl">Repeat ${tip('A habit comes back every day (or on the days you pick below). Ticking it off counts for that day only. For a habit in one place, set Where.')}</p>
-    <div class="seg">${[['', 'Once'], ['habit', 'Habit']].map(([v, l]) => `<button class="${!!t.habit === !!v ? 'on' : ''}" data-act="thabit" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${t.habit ? `<div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${(t.habit.when || '') === v ? 'on' : ''}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${t.habit.when === 'after' ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}` : ''}</section>
-
-    <section><p class="lbl">When ${tip('Not before / Done by limit the time of day, e.g. opening hours. Only on: a single day.')}</p>
-    <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
-    <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
-      <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
-      <label class="full">Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label></div>
-    <p class="lbl">Days</p>
-    <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...(t.days || [])].sort().join() === v ? 'on' : ''}" data-act="tdays" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    <p class="lbl">Around an event ${tip('E.g. after Gym, or before Work. Only planned on days with that event.')}</p>
-    <div class="chips">${[['', 'No'], ['after', 'After'], ['before', 'Before']].map(([v, l]) => `<button class="${(t.evRel?.when || '') === v ? 'on' : ''}" data-act="tevrel" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
-    <div class="chips">${later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
-      <button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button></div></section>
-
-    <section><p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or one task to do it alongside (e.g. a podcast while cleaning).')}</p>
-    <div class="chips">${[...new Set([...(t.duringEv || []), ...eventTitles().slice(0, 8)])].map(x => `<button class="${t.duringEv?.includes(x) ? 'on' : ''}" data-act="tduring" data-id="${id}" data-v="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="muted small">No events yet</span>'}</div>
-    <select id="twith" data-id="${id}"><option value="">Alongside a task: none</option>${S.tasks.filter(x => !x.done && x.id !== id && x.withTask !== id).map(x => `<option value="${x.id}" ${t.withTask === x.id ? 'selected' : ''}>Alongside: ${esc(x.title)}</option>`).join('')}</select></section>
-
-    <section><p class="lbl">Where ${tip("A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.")}</p>
-    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" id="tplace" placeholder="Other place or address"><button data-act="twhere-new" data-id="${id}">Set</button></div>
-</section>
-
-    <section><p class="lbl">Items needed</p>
-    <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${id}">Add</button></div></section>
+    ${grp('more', 'More', later ? 'not today' : '', `
+      <div class="chips">${hab ? '' : later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
+        ${hab ? '' : `<button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button>`}
+        <button data-act="thabit" data-id="${id}" data-v="${hab ? '' : 'habit'}">${hab ? 'Make it a one-off task' : 'Make it a habit'}</button></div>`)}
+    </div>
 
     <div class="tfoot"><button class="danger" data-act="tdel" data-id="${id}">Delete</button><button class="primary" data-act="tsave" data-id="${id}">Done</button></div>
   </div>`);
@@ -1182,10 +1211,10 @@ const act = {
   // tasks
   addtask() {
     const ta = $('#newtask') || $('#qtask'); if (!ta) return;
-    const n = addTasks(ta.value, { asHabit: view === 'tasks' && taskView().mode === 'habits' });
+    const n = addTasks(ta.value, { asHabit: view === 'habits' });
     ta.value = ''; ta.style.height = '';
     if (!n) return;
-    if (view === 'tasks') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
+    if (view === 'tasks' || view === 'habits') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
     toast(n === 1 ? 'Task added' : `${n} tasks added`);
   },
   tdone({ id }) {
@@ -1220,6 +1249,12 @@ const act = {
     c.needs = n.includes(id) ? n.filter(x => x !== id) : [...n, id];
     if (!c.needs.length) delete c.needs;
     mealOpen = k; touch(); keepScroll(render);
+  },
+  tpref({ id, k, v }) {
+    const t = findTask(id); t.pref ||= {};
+    if (v) t.pref[k] = v; else delete t.pref[k];
+    if (!Object.keys(t.pref).length) delete t.pref;
+    touch(); refreshTaskEdit(t);
   },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
   thwhen({ id, v }) { const t = findTask(id); t.habit = { ...(t.habit || {}), when: v || undefined }; if (v !== 'after') delete t.habit.after; touch(); refreshTaskEdit(t); },

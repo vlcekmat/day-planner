@@ -196,7 +196,10 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       const g = [...gs].reverse().find(g => g.end - g.start >= wall(t, t.remaining));
       if (g) { place(t, Math.max(g.start, Math.floor((g.end - wall(t, t.remaining)) / FIVE) * FIVE), t.remaining); continue; }
     }
-    const whole = rested || gs.find(g => g.end - g.start >= wall(t, t.remaining));
+    // preferred time of day: try it first, otherwise anywhere
+    const fitsW = g => g.end - g.start >= wall(t, t.remaining);
+    const inPref = t.prefStart == null ? null : gs.map(g => ({ ...g, start: up5(Math.max(g.start, t.prefStart)), end: Math.min(g.end, t.prefEnd) })).find(fitsW);
+    const whole = inPref || rested || gs.find(fitsW);
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap
     const preferSplit = split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3;
