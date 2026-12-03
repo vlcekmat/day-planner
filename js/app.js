@@ -171,10 +171,10 @@ function planDiff(a, b) {
   const A = first(a), B = first(b), out = [];
   for (const [k, x] of B) {
     const o = A.get(k);
-    if (!o) out.push(`“${x.title}” now fits at ${U.fmt(x.start)}`);
-    else if (Math.abs(o.start - x.start) >= 15 * MIN) out.push(`“${x.title}” moved to ${U.fmt(x.start)}`);
+    if (!o) out.push({ title: x.title, to: x.start });
+    else if (Math.abs(o.start - x.start) >= 15 * MIN) out.push({ title: x.title, from: o.start, to: x.start });
   }
-  for (const [k, o] of A) if (!B.has(k) && o.end > Date.now()) out.push(`“${o.title}” is no longer planned today`);
+  for (const [k, o] of A) if (!B.has(k) && o.end > Date.now()) out.push({ title: o.title, from: o.start, gone: true });
   return out;
 }
 const unplacedMin = p => (p?.unplaced || []).reduce((a, u) => a + (u.min || 0), 0);
@@ -385,10 +385,14 @@ function renderToday() {
     main.innerHTML = h; return;
   }
 
-  if (d.better) h += `<div class="better"><b>Found a better plan</b><p>${d.better.gain >= 60 ? U.dur(d.better.gain) + ' more' : 'More'} of your tasks fit today.</p>
-    ${d.better.lines.length ? `<ul>${d.better.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+  // one change per row: what, and from when to when
+  const chg = c => typeof c === 'string' ? `<li><span class="cn">${esc(c)}</span></li>` : `<li><span class="cn">${esc(c.title)}</span><span class="ct">${c.gone ? `<s>${U.fmt(c.from)}</s><em>not today</em>`
+    : c.from != null ? `<s>${U.fmt(c.from)}</s><i>→</i><b>${U.fmt(c.to)}</b>` : `<em>new</em><b>${U.fmt(c.to)}</b>`}</span></li>`;
+  if (d.better) h += `<div class="notice good"><div class="nh"><span><b>Found a better plan</b><small>${d.better.gain >= 60 ? U.dur(d.better.gain) + ' more' : 'More'} of your tasks fit today</small></span></div>
+    ${d.better.lines.length ? `<ul class="chg">${d.better.lines.map(chg).join('')}</ul>` : ''}
     <div class="two"><button class="primary" data-act="better-use">Use it</button><button data-act="better-no">Not now</button></div></div>`;
-  if (d.planNote) h += `<div class="better note"><b>Your plan changed</b><ul>${d.planNote.lines.map(l => `<li>${esc(l)}</li>`).join('')}${d.planNote.more ? `<li>and ${d.planNote.more} more</li>` : ''}</ul><button data-act="note-ok">OK</button></div>`;
+  if (d.planNote) h += `<div class="notice"><div class="nh"><span><b>Your plan changed</b><small>Updated on its own</small></span><button class="nx" data-act="note-ok" aria-label="Dismiss">×</button></div>
+    <ul class="chg">${d.planNote.lines.map(chg).join('')}</ul>${d.planNote.more ? `<p class="more">and ${d.planNote.more} more</p>` : ''}</div>`;
   const risks = deadlineRisks();
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>
     ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due (by )?/, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
@@ -918,7 +922,7 @@ function renderTasks() {
     const meta = [...(t.block && !t.done && blockedNow(t) ? [blockText(t)] : []), U.dur(t.remaining), ...(perDayText(t) ? [perDayText(t)] : []), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
-    return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
+    return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}" data-swipe="task:${t.id}">
       <button class="chk ${t.done || (t.habit && doneToday(t, t._occ)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}"${t._occ != null ? ` data-occ="${t._occ}"` : ''} aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
         <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}${atRisk.has(t.id) ? ' risk' : ''}">${esc(dueText(t))}${atRisk.has(t.id) ? ' · won\'t make it' : ''}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
@@ -983,6 +987,7 @@ function setWin(t, a, b) { if (a) t.after = a; else delete t.after; if (b) t.bef
 
 /** Re-render the open task editor in place (keeps it open and keeps the scroll position). */
 function refreshTaskEdit(t) {
+  if (wiz) return wizRender();
   const panel = $('#sheet .panel'), y = panel.scrollTop;
   openTaskEdit(t);
   panel.scrollTop = y;
@@ -1027,16 +1032,30 @@ function prefText(t) {
 }
 let editId = null;
 /* ---------- adding a task or habit: one question at a time ---------- */
+// The essentials are always asked; a question only shows up when it matters (a long task, an item that isn't where the task is);
+// everything else is offered at the end as optional details, each on its own small screen.
 let wiz = null;
-const WZ_TASK = ['name', 'time', 'due', 'where', 'tod', 'prio', 'sum'];
-const WZ_HABIT = ['name', 'time', 'moment', 'ref', 'days', 'sum'];
-function wizStart(kind) { wiz = { kind, step: 0, id: null, ret: false, from: view, name: '' }; wizRender(); setTimeout(() => $('#wzname')?.focus(), 320); }
+const longTask = t => !t.habit && t.min >= 90;
+/** Items the task needs that can't be there: kept elsewhere and not portable. */
+function itemClash(t) {
+  const at = t.where?.key; if (!at) return [];
+  return (t.needs || []).map(id => (S.settings.things || []).find(x => x.id === id)).filter(th => th && !canTake(th) && !keptAt(th).includes(at));
+}
 const wizSteps = () => {
   const t = wiz.id && findTask(wiz.id);
-  return (wiz.kind === 'task' ? WZ_TASK : WZ_HABIT).filter(k => k !== 'ref' || (t && habitWhens(t).some(w => ['after', 'before', 'at'].includes(w))));
+  const all = wiz.kind === 'task'
+    ? ['name', 'cat', 'time', 'split', 'where', 'prio', 'due', 'items', 'clash', 'more', 'sum']
+    : ['name', 'cat', 'time', 'moment', 'ref', 'days', 'where', 'items', 'clash', 'more', 'sum'];
+  return all.filter(k => !t ? true
+    : k === 'ref' ? habitWhens(t).some(w => ['after', 'before', 'at'].includes(w))
+    : k === 'split' ? longTask(t)
+    : k === 'clash' ? itemClash(t).length > 0 : true);
 };
+function wizStart(kind) { wiz = { kind, step: 0, id: null, ret: false, from: view, detail: null }; wizRender(); setTimeout(() => $('#wzname')?.focus(), 320); }
+function wizGo(key) { const i = wizSteps().indexOf(key); if (i >= 0) { wiz.step = i; wizRender(); } }
 function wizNext() {
-  if (wizSteps()[wiz.step] === 'name') {
+  const cur = wiz.key || wizSteps()[wiz.step]; // the question on screen (answers can change the list of steps)
+  if (cur === 'name') {
     const v = ($('#wzname')?.value || '').trim(); if (!v) return;
     if (wiz.id) { findTask(wiz.id).title = v; touch(); }
     else {
@@ -1048,28 +1067,40 @@ function wizNext() {
     }
   }
   const steps = wizSteps();
-  wiz.step = wiz.ret ? steps.indexOf('sum') : Math.min(wiz.step + 1, steps.length - 1);
-  if (wizSteps()[wiz.step] === 'sum') wiz.ret = false;
+  // a changed answer can add or remove a follow-up question: continue with the next question that still applies
+  const full = wiz.kind === 'task' ? ['name', 'cat', 'time', 'split', 'where', 'prio', 'due', 'items', 'clash', 'more', 'sum'] : ['name', 'cat', 'time', 'moment', 'ref', 'days', 'where', 'items', 'clash', 'more', 'sum'];
+  const nextKey = full.slice(full.indexOf(cur) + 1).find(k => steps.includes(k)) || 'sum';
+  wiz.step = steps.indexOf(wiz.ret && !['split', 'clash', 'ref'].includes(nextKey) ? 'sum' : nextKey);
+  if (steps[wiz.step] === 'sum') wiz.ret = false;
   wizRender();
 }
-function wizBack() { if (wiz.step > 0) { wiz.step--; wiz.ret = false; wizRender(); } }
+function wizBack() { if (wiz.detail) { wiz.detail = null; return wizRender(); } if (wiz.step > 0) { wiz.step--; wiz.ret = false; wizRender(); } }
 function wizAnswer(k, v) {
   const t = findTask(wiz.id); if (!t) return;
-  if (k === 'time') { if (v === 'other') return wizOther(); t.min = t.remaining = +v; }
+  if (k === 'cat') { if (v === 'new') { wiz.newCat = true; return wizRender(); } if (v) t.cat = v; else delete t.cat; }
+  else if (k === 'time') { if (v === 'other') { wiz.other = true; return wizRender(); } t.min = t.remaining = +v; }
+  else if (k === 'split') {
+    delete t.spread; delete t.perDay; delete t.split;
+    if (v === 'no') t.split = 'no'; else if (v === 'spread') t.spread = true; else if (v) t.split = +v;
+  }
   else if (k === 'due') { if (v === 'pick') { wiz.pick = true; return wizRender(); } if (v) t.due = v; else { delete t.due; delete t.dueTime; } }
-  else if (k === 'where') { if (!v) delete t.where; else if (v === 'home') t.where = { key: 'home', label: 'Home' }; else { const pl = knownPlaces().find(x => x.key === v); if (pl) t.where = { key: pl.key, label: pl.label, address: pl.address }; } }
-  else if (k === 'tod') { t.pref ||= {}; if (v) t.pref.tod = [v]; else delete t.pref.tod; if (!Object.keys(t.pref).length) delete t.pref; }
+  else if (k === 'where') {
+    if (v === 'new') { wiz.newPlace = true; return wizRender(); }
+    if (!v) delete t.where; else if (v === 'home') t.where = { key: 'home', label: 'Home' }; else { const pl = knownPlaces().find(x => x.key === v); if (pl) t.where = { key: pl.key, label: pl.label, address: pl.address }; }
+  }
   else if (k === 'prio') setPri(t, v);
   else if (k === 'moment') { // several moments are fine (e.g. brush teeth after waking and before bed)
     const cur = habitWhens(t), when = !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v];
     t.habit = { ...(t.habit || {}), when }; touch(); return wizRender();
   }
-  else if (k === 'after' || k === 'before') { t.habit[k] = v; touch(); return wizRender(); }
   else if (k === 'days') { if (v) t.days = v.split(',').map(Number); else delete t.days; }
-  touch(); wiz.pick = false; wizNext();
-}
-function wizOther() {
-  const el = $('#wzother'); if (el) { el.hidden = false; el.querySelector('input').focus(); }
+  else if (k === 'item') { const n = t.needs || []; t.needs = n.includes(v) ? n.filter(x => x !== v) : [...n, v]; if (!t.needs.length) delete t.needs; touch(); return wizRender(); }
+  else if (k === 'clash') {
+    if (v === 'drop') t.needs = (t.needs || []).filter(id => !itemClash(t).some(th => th.id === id));
+    else if (v === 'take') { for (const th of itemClash(t)) { delete th.fixed; th.at = [...new Set([...keptAt(th), 'home'])]; } save(); }
+    else { const pl = [{ key: 'home', label: 'Home' }, ...knownPlaces()].find(x => x.key === v) || { key: v, label: placeName(v) }; t.where = { key: pl.key, label: pl.label, ...(pl.address ? { address: pl.address } : {}) }; }
+  }
+  touch(); wiz.pick = wiz.other = wiz.newCat = wiz.newPlace = false; wizNext();
 }
 function wizFinish(more) {
   const t = findTask(wiz.id), from = wiz.from; wiz = null;
@@ -1079,70 +1110,137 @@ function wizFinish(more) {
   closeSheet(); toast(`${t.habit ? 'Habit' : 'Task'} added`);
   if (from === 'today') replan({ ask: false }); else render();
 }
+/** Optional details offered at the end: [key, label, current value or '' when not set]. */
+function wizDetails(t) {
+  const hab = !!t.habit, dur = [...(t.duringEv || []), ...(t.withTask ? ['with ' + (findTask(t.withTask)?.title || '?')] : [])];
+  return [
+    !hab && ['pref', 'Preferred time and days', prefText(t).join(' · ')],
+    ['win', 'Only between certain times', [t.after && 'from ' + t.after, t.before && 'by ' + t.before, !hab && t.onDay && 'on ' + U.dayLabel(t.onDay)].filter(Boolean).join(' · ')],
+    !hab && ['days', 'Only on certain days', daysText(t)],
+    !hab && ['after', 'After something', t.afterRef ? (t.afterRef.must ? 'only after ' : 'ideally after ') + refName(t.afterRef.ref) : ''],
+    !hab && ['ev', 'Before or after an event', t.evRel ? `${t.evRel.when} ${t.evRel.title}` : ''],
+    ['during', 'Can be done during something', dur.join(', ')],
+    !hab && !longTask(t) && ['split', 'Splitting', t.spread ? 'over several days' : t.split === 'no' ? 'in one go' : typeof t.split === 'number' ? `pieces of ${t.split}+ min` : ''],
+    !hab && ['block', 'Blocked for now', t.block ? blockText(t) : ''],
+    ['eff', 'How demanding it is', t.effort ? EFF[t.effort] : ''],
+  ].filter(Boolean);
+}
+function wizDetailBody(t, k) {
+  const id = t.id, chips = (act2, opts, on) => `<div class="chips">${opts.map(([v, l]) => `<button class="${on(v) ? 'on' : ''}" data-act="${act2}" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  if (k === 'pref') return `<p class="muted small">A hint: planned like this when it fits.</p><p class="lbl">Time of day</p>
+    <div class="chips">${TOD.map(([v, l]) => `<button class="${v ? (prefTod(t).includes(v) ? 'on' : '') : (!prefTod(t).length ? 'on' : '')}" data-act="tpref" data-id="${id}" data-k="tod" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="lbl">Days</p><div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...prefDays(t)].sort().join() === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="days" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="chips days">${DAYS.map(([v, l]) => `<button class="${prefDays(t).includes(v) ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="day1" data-v="${v}">${l}</button>`).join('')}</div>`;
+  if (k === 'win') return `<p class="muted small">A rule: never planned outside this.</p><div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
+    <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
+    ${t.habit ? '' : `<label class="full">Only on this date<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label>`}</div>`;
+  if (k === 'days') return `<p class="muted small">A rule: never planned on other days.</p>${chips('tdays', [['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']], v => [...(t.days || [])].sort().join() === v)}
+    <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  if (k === 'after') return `<p class="lbl">Ideally after</p>${afterSelect(t, false)}<p class="lbl">Only after (a rule)</p>${afterSelect(t, true)}`;
+  if (k === 'ev') return `${chips('tevrel', [['', 'No'], ['after', 'After'], ['before', 'Before']], v => (t.evRel?.when || '') === v)}
+    ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
+  if (k === 'during') return `<p class="lbl">During these events</p><div class="chips">${[...new Set([...(t.duringEv || []), ...eventTitles().slice(0, 8)])].map(x => `<button class="${t.duringEv?.includes(x) ? 'on' : ''}" data-act="tduring" data-id="${id}" data-v="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="muted small">No events yet</span>'}</div>
+    <p class="lbl">Alongside a task</p><select id="twith" data-id="${id}"><option value="">None</option>${S.tasks.filter(x => !x.done && x.id !== id && x.withTask !== id).map(x => `<option value="${x.id}" ${t.withTask === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>`;
+  if (k === 'split') return `${chips('tsplit', [['', 'Auto'], ['no', 'In one go'], ['15', 'Pieces of 15+ min'], ['30', 'Pieces of 30+ min']], v => String(t.split ?? '') === v && !t.spread)}
+    <p class="lbl">Over several days</p>${chips('tspread', [['', 'No'], ['auto', 'Auto'], ['30', '30 min/day'], ['60', '1h/day']], v => v ? t.spread && String(t.perDay || 'auto') === v : !t.spread)}`;
+  if (k === 'block') return `${chips('tblock', [['', 'No'], ['manual', 'Until I unblock'], ['until', 'Until a date'], ['task', 'Until a task is done']], v => (t.block?.kind || '') === v)}
+    ${t.block?.kind === 'until' ? `<div class="times due2"><label>Date<input type="date" id="tbuntil" data-id="${id}" value="${t.block.until || ''}"></label><label>Time<input type="time" id="tbtime" data-id="${id}" value="${t.block.untilTime || ''}"></label></div>` : ''}
+    ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}`;
+  if (k === 'eff') return `<p class="muted small">Demanding tasks get a longer break after them and aren't planned back to back.</p>${chips('teff', [['', 'Auto'], ['light', EFF.light], ['normal', EFF.normal], ['hard', EFF.hard]], v => (t.effort || '') === v)}`;
+  return '';
+}
 function wizRender() {
   const steps = wizSteps(), key = steps[wiz.step], t = wiz.id && findTask(wiz.id), hab = wiz.kind === 'habit';
+  wiz.key = key;
   const kind = hab ? 'Habit' : 'Task';
   const dots = `<div class="wzdots">${steps.map((_, i) => `<i class="${i === wiz.step ? 'on' : i < wiz.step ? 'done' : ''}"></i>`).join('')}</div>`;
-  const big = (k, opts, cur) => `<div class="wzlist">${opts.map(([v, l, sub]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" data-act="wz" data-k="${k}" data-v="${esc(String(v))}"><b>${esc(l)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+  const big = (k, opts, cur) => `<div class="wzlist">${opts.map(([v, l, sub, style]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" ${style || ''} data-act="wz" data-k="${k}" data-v="${esc(String(v))}"><b>${l}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
   const grid = (k, opts, cur) => `<div class="wzgrid">${opts.map(([v, l]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" data-act="wz" data-k="${k}" data-v="${esc(String(v))}">${esc(l)}</button>`).join('')}</div>`;
-  let q = '', body = '', next = '';
-  if (key === 'name') {
+  let q = '', body = '', next = '', skip = true;
+  if (wiz.detail) {
+    const d = wizDetails(t).find(x => x[0] === wiz.detail);
+    q = d[1]; body = wizDetailBody(t, wiz.detail); next = `<button class="primary" data-act="wz-detail" data-k="">Done</button>`; skip = false;
+  } else if (key === 'name') {
     q = hab ? 'What do you want to do regularly?' : 'What do you need to do?';
     body = `<textarea id="wzname" rows="2" placeholder="${hab ? 'e.g. Stretch' : 'e.g. Call the bank'}" enterkeyhint="next">${esc(t?.title || '')}</textarea>`;
-    next = `<button class="primary" data-act="wz-next" data-needs="#wzname">Next</button>`;
+    next = `<button class="primary" data-act="wz-next" data-needs="#wzname">Next</button>`; skip = false;
+  } else if (key === 'cat') {
+    q = 'Which category?';
+    body = big('cat', [['', 'No category'], ...cats().map(c => [c.id, `<i class="dot" style="background:${c.color}"></i>${esc(c.name)}`]), ['new', '+ New category']], t.cat || '')
+      + (wiz.newCat ? `<div class="addr"><input type="text" id="wzcat" placeholder="Category name"><button data-act="wz-cat-new" data-needs="#wzcat">Add</button></div>` : '');
   } else if (key === 'time') {
     q = 'How long does it take?';
     const opts = hab ? [1, 2, 5, 10, 15, 20, 30, 45] : [5, 15, 30, 45, 60, 90, 120, 180];
     body = grid('time', [...opts.map(m => [m, U.dur(m)]), ['other', opts.includes(t.min) ? 'Other' : U.dur(t.min)]], opts.includes(t.min) ? t.min : 'other')
-      + `<div class="addr" id="wzother" hidden><input type="text" id="wzmin" placeholder="e.g. 1h30 or 50" autocapitalize="off"><button data-act="wz-min" data-needs="#wzmin">Set</button></div>`;
+      + (wiz.other ? `<div class="addr"><input type="text" id="wzmin" placeholder="e.g. 1h30 or 50" autocapitalize="off"><button data-act="wz-min" data-needs="#wzmin">Set</button></div>` : '');
+  } else if (key === 'split') {
+    q = `${U.dur(t.min)} is a lot. How should it be done?`;
+    body = big('split', [['', 'Let the planner decide', 'Split only when it doesn\'t fit in one go'], ['no', 'In one go'], ['15', 'In pieces', 'Each at least 15 minutes'], ['spread', 'A bit every day', t.due ? 'Spread evenly until the deadline' : '1 hour a day']],
+      t.spread ? 'spread' : t.split === 'no' ? 'no' : typeof t.split === 'number' ? '15' : '');
+  } else if (key === 'where') {
+    q = 'Where can you do it?';
+    const cur = t.where?.key || '', custom = cur && cur !== 'home' && !knownPlaces().some(p => p.key === cur) ? [[cur, esc(t.where.label)]] : [];
+    body = big('where', [['', 'Anywhere'], ['home', 'At home'], ...knownPlaces().slice(0, 5).map(pl => [pl.key, esc(pl.label)]), ...custom, ['new', '+ Another place']], cur)
+      + (wiz.newPlace ? `<div class="addr"><input type="text" id="wzplace" placeholder="Place or address"><button data-act="wz-place-new" data-needs="#wzplace">Set</button></div>` : '');
+  } else if (key === 'prio') {
+    q = 'How important is it?';
+    body = big('prio', [['high', 'High', 'Planned first, as early as possible'], ['normal', 'Normal', ''], ['low', 'Low', 'Only when there is time left']], priOf(t));
   } else if (key === 'due') {
     q = 'Is there a deadline?';
     const ds = [['', 'No deadline'], [U.todayKey(), 'Today'], [U.addDays(U.todayKey(), 1), 'Tomorrow'], [parseDay('fri'), 'Friday'], [parseDay('sun'), 'Sunday']]
       .filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i);
     const known = ds.some(([v]) => v === (t.due || ''));
     body = grid('due', [...ds, ['pick', known ? 'Other date' : U.dayLabel(t.due)]], wiz.pick ? 'pick' : known ? (t.due || '') : 'pick')
-      + (wiz.pick ? `<div class="times due2"><label>Date<input type="date" id="tdue" data-id="${t.id}" value="${t.due || ''}"></label><label>By (optional)<input type="time" id="tduetime" data-id="${t.id}" value="${t.dueTime || ''}"></label></div>` : '');
-    if (wiz.pick) next = `<button class="primary" data-act="wz-next">Next</button>`;
-  } else if (key === 'where') {
-    q = 'Where can you do it?';
-    body = big('where', [['', 'Anywhere'], ['home', 'At home'], ...knownPlaces().slice(0, 5).map(pl => [pl.key, pl.label])], t.where?.key || '');
-  } else if (key === 'tod') {
-    q = 'When would you like to do it?';
-    body = big('tod', [['', 'Any time'], ['morning', 'Morning'], ['midday', 'Midday'], ['afternoon', 'Afternoon'], ['evening', 'Evening']], t.pref?.tod?.[0] || '');
-  } else if (key === 'prio') {
-    q = 'How important is it?';
-    body = big('prio', [['high', 'High', 'Planned first, as early as possible'], ['normal', 'Normal', ''], ['low', 'Low', 'Only when there is time left']], priOf(t));
+      + (wiz.pick || (t.due && !known) ? `<div class="times due2"><label>Date<input type="date" id="tdue" data-id="${t.id}" value="${t.due || ''}" min="${U.todayKey()}"></label><label>By (optional)<input type="time" id="tduetime" data-id="${t.id}" value="${t.dueTime || ''}"></label></div>` : '');
+    if (wiz.pick) { next = `<button class="primary" data-act="wz-next">Next</button>`; skip = false; }
+  } else if (key === 'items') {
+    q = 'Do you need anything for it?';
+    const things = S.settings.things || [];
+    body = `<div class="wzgrid two">${things.map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="wz" data-k="item" data-v="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
+      <div class="addr"><input type="text" id="wzthing" placeholder="Something else, e.g. Camera"><button data-act="wz-thing-new" data-needs="#wzthing">Add</button></div>`;
+    next = `<button class="primary" data-act="wz-next">${(t.needs || []).length ? 'Next' : 'Nothing needed'}</button>`; skip = false;
+  } else if (key === 'clash') {
+    const th = itemClash(t);
+    q = `${listJoin(th.map(x => x.name))} ${th.length > 1 ? "aren't" : "isn't"} at ${esc(t.where.label)}`;
+    const places = [...new Set(th.flatMap(keptAt))];
+    body = `<p class="muted">${th.length > 1 ? 'They stay' : 'It stays'} at ${esc(listJoin(places.map(placeName)))}.</p>`
+      + big('clash', [...places.map(k => [k, `Do it at ${esc(placeName(k))}`]), ['take', `I'll bring ${th.length > 1 ? 'them' : 'it'}`, 'Mark as something you can carry'], ['drop', `Don't need ${th.length > 1 ? 'them' : 'it'}`]], '');
+    skip = false;
   } else if (key === 'moment') {
     q = 'When does it happen?';
     const ws = habitWhens(t);
     body = `<p class="muted small">Pick one or more.</p><div class="wzgrid">${HABIT_WHEN.map(([v, l]) => `<button class="${v ? (ws.includes(v) ? 'on' : '') : (!ws.length ? 'on' : '')}" data-act="wz" data-k="moment" data-v="${v}">${esc(v === 'after' ? 'After something' : v === 'before' ? 'Before something' : l)}</button>`).join('')}</div>`;
-    next = `<button class="primary" data-act="wz-next">Next</button>`;
+    next = `<button class="primary" data-act="wz-next">Next</button>`; skip = false;
   } else if (key === 'ref') {
     q = 'Tell me more';
     const ws = habitWhens(t);
     body = (ws.includes('after') ? `<p class="lbl">After what?</p><select class="habref" data-id="${t.id}" data-k="after"><option value="">Choose…</option>${refOptions(t.habit.after, t.id, { cats: true })}</select>` : '')
       + (ws.includes('before') ? `<p class="lbl">Before what?</p><select class="habref" data-id="${t.id}" data-k="before"><option value="">Choose…</option>${refOptions(t.habit.before, t.id, { cats: true })}</select>` : '')
       + (ws.includes('at') ? `<div class="times due2"><label>At what time?<input type="time" id="thtime" data-id="${t.id}" value="${t.habit.at || ''}"></label></div>` : '');
-    next = `<button class="primary" data-act="wz-next">Next</button>`;
+    next = `<button class="primary" data-act="wz-next">Next</button>`; skip = false;
   } else if (key === 'days') {
     q = 'On which days?';
     body = big('days', [['', 'Every day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']], [...(t.days || [])].sort().join());
+  } else if (key === 'more') {
+    q = 'Anything else?';
+    body = `<div class="wzsum">${wizDetails(t).map(([k, l, v]) => `<button class="wzrow" data-act="wz-detail" data-k="${k}"><span>${l}</span><b>${v ? esc(v) : '<i class="muted">no</i>'}</b></button>`).join('')}</div>`;
+    next = `<button class="primary" data-act="wz-next">That's all</button>`; skip = false;
   } else if (key === 'sum') {
     q = 'All set?';
     const row = (k, l, v) => `<button class="wzrow" data-act="wz-go" data-s="${steps.indexOf(k)}"><span>${l}</span><b>${esc(v)}</b></button>`;
-    body = `<div class="wzsum">${row('name', kind, t.title)}${row('time', 'Takes', U.dur(t.min))}${hab
+    const extras = wizDetails(t).filter(x => x[2]).map(x => x[2]);
+    body = `<div class="wzsum">${row('name', kind, t.title)}${row('cat', 'Category', cats().find(c => c.id === t.cat)?.name || 'none')}${row('time', 'Takes', U.dur(t.min))}${hab
       ? row('moment', 'When', habitText(t) || 'any time') + row('days', 'Days', daysText(t) || 'every day')
-      : row('due', 'Deadline', t.due ? dueText(t).replace(/^due /, '') : 'none') + row('where', 'Where', t.where?.label || 'anywhere') + row('tod', 'Prefer', t.pref?.tod?.[0] ? TOD.find(x => x[0] === t.pref.tod[0])[1].toLowerCase() : 'any time') + row('prio', 'Importance', PRI[priOf(t)])}</div>
+      : row('prio', 'Importance', PRI[priOf(t)]) + row('due', 'Deadline', t.due ? dueText(t).replace(/^due /, '') : 'none')}${row('where', 'Where', t.where?.label || 'anywhere')}${row('items', 'Needs', (t.needs || []).map(thingName).join(', ') || 'nothing')}${row('more', 'Details', extras.length ? extras.join(' · ') : 'none')}</div>
       <p class="muted small">Tap a line to change it.</p>`;
-    next = `<button class="primary" data-act="wz-done">Add ${kind.toLowerCase()}</button><button data-act="wz-done" data-more="1">More options…</button>`;
+    next = `<button class="primary" data-act="wz-done">Add ${kind.toLowerCase()}</button><button data-act="wz-done" data-more="1">Open the full editor</button>`; skip = false;
   }
-  const skip = !next && key !== 'sum' ? `<button class="ghost" data-act="wz-next">${wiz.ret ? 'Keep as is' : 'Skip'}</button>` : '';
-  openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 && key !== 'sum' ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}</div>
-    <h3 class="wzq">${q}</h3>${body}<div class="wzfoot">${next}${skip}</div></div>`);
-  const ta = $('#wzname');
-  if (ta) ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); wizNext(); } });
-  const mi = $('#wzmin');
-  if (mi) mi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const m = parseDur(mi.value); if (m) wizAnswer('time', m); } });
+  const skipBtn = skip ? `<button class="ghost" data-act="wz-next">${wiz.ret ? 'Keep as is' : 'Skip'}</button>` : '';
+  openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 || wiz.detail ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}</div>
+    <h3 class="wzq">${q}</h3>${body}<div class="wzfoot">${next}${skipBtn}</div></div>`);
+  const enter = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fn(); } }); };
+  enter('#wzname', wizNext); enter('#wzmin', () => act['wz-min']()); enter('#wzcat', () => act['wz-cat-new']()); enter('#wzplace', () => act['wz-place-new']()); enter('#wzthing', () => act['wz-thing-new']());
+  (wiz.other ? $('#wzmin') : wiz.newCat ? $('#wzcat') : wiz.newPlace ? $('#wzplace') : null)?.focus();
 }
 
 function openTaskEdit(t) {
@@ -1267,7 +1365,7 @@ function renderItems() {
     if (!canTake(th)) tags.push('<i>Stays there</i>');
     else if (th.usually) tags.push('<i class="on">Always with me</i>');
     const use = [u.tasks.length ? `${u.tasks.length} task${u.tasks.length > 1 ? 's' : ''}` : '', u.evs.length ? u.evs.map(esc).join(', ') : ''].filter(Boolean).join(' · ');
-    return `<li class="item" data-act="item-edit" data-i="${i}"><span class="ic">${ICONS.items}</span>
+    return `<li class="item" data-act="item-edit" data-i="${i}" data-swipe="item:${i}"><span class="ic">${ICONS.items}</span>
       <div class="ib"><b>${esc(th.name || 'Unnamed')}</b><span class="tags">${tags.join('')}</span>${use ? `<small>For ${use}</small>` : ''}</div></li>`;
   };
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Items</b><small>${things.length} item${things.length === 1 ? '' : 's'}</small></div></header>
@@ -1395,7 +1493,7 @@ function renderSettings() {
       <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div>${mealMore(m.k, c)}</div>`; }).join('')}
   `,
     places: `
-    ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
+    ${places.length ? places.map(([k, p]) => `<div class="place" data-swipe="place:${esc(k)}"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   `,
     data: `
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
@@ -1805,6 +1903,25 @@ const act = {
   'wiz-new'({ k }) { wizStart(k); },
   wz({ k, v }) { wizAnswer(k, v); },
   'wz-next'() { wizNext(); },
+  'wz-detail'({ k }) { wiz.detail = k || null; wizRender(); },
+  'wz-cat-new'() {
+    const name = $('#wzcat')?.value.trim(); if (!name) return;
+    const cid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!cats().some(c => c.id === cid)) cats().push({ id: cid, name, color: CAT_COLORS[cats().length % CAT_COLORS.length] });
+    wizAnswer('cat', cid);
+  },
+  'wz-place-new'() {
+    const a = $('#wzplace')?.value.trim(); if (!a) return;
+    findTask(wiz.id).where = { key: 'a:' + U.norm(a), label: a.split(',')[0].trim(), address: a };
+    touch(); wiz.newPlace = false; wizNext();
+  },
+  'wz-thing-new'() {
+    const name = $('#wzthing')?.value.trim(); if (!name) return;
+    const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
+    const t = findTask(wiz.id); if (!(t.needs || []).includes(tid)) t.needs = [...(t.needs || []), tid];
+    touch(); wizRender();
+  },
   'wz-min'() { const m = parseDur($('#wzmin')?.value || ''); if (m) wizAnswer('time', m); else toast('Try e.g. 1h30 or 50'); },
   'wz-back'() { wizBack(); },
   'wz-go'({ s: st }) { wiz.ret = true; wiz.step = +st; wizRender(); },
@@ -1904,6 +2021,65 @@ const act = {
 };
 
 // ───────────────────────── events ─────────────────────────
+/* ---------- swipe a row from right to left to delete it (with undo) ---------- */
+function swipeDelete(what) {
+  const i = what.indexOf(':'), kind = what.slice(0, i), id = what.slice(i + 1);
+  const snap = JSON.stringify({ tasks: S.tasks, things: S.settings.things, rules: S.eventRules || {}, places: S.places, opts: S.placeOptions || {} });
+  let name = '';
+  if (kind === 'task') { const t = findTask(id); if (!t) return; name = t.title; S.tasks = S.tasks.filter(x => x !== t); }
+  else if (kind === 'item') { name = S.settings.things[+id]?.name || 'Item'; act['item-del']({ i: id }); }
+  else if (kind === 'place') { name = 'Place'; act['place-del']({ k: id }); }
+  touch(); save(); render();
+  toast(`${name ? `“${name}” deleted` : 'Deleted'}`, { label: 'Undo', fn: () => {
+    const o = JSON.parse(snap); S.tasks = o.tasks; S.settings.things = o.things; S.eventRules = o.rules; S.places = o.places; S.placeOptions = o.opts;
+    touch(); save(); render();
+  } });
+}
+let swipe = null;
+document.addEventListener('pointerdown', ev => {
+  const el = ev.target.closest('[data-swipe]');
+  if (!el || ev.target.closest('.chk, input, select, textarea')) return;
+  swipe = { el, x0: ev.clientX, y0: ev.clientY, dx: 0, on: false };
+});
+addEventListener('pointermove', ev => {
+  if (!swipe) return;
+  const dx = ev.clientX - swipe.x0, dy = ev.clientY - swipe.y0;
+  if (!swipe.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // scrolling
+    if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      swipe.on = true;
+      const el = swipe.el, host = el.parentElement;
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      const bg = document.createElement('div'); bg.className = 'swipebg'; bg.innerHTML = '<span>Delete</span>';
+      Object.assign(bg.style, { top: el.offsetTop + 'px', left: el.offsetLeft + 'px', width: el.offsetWidth + 'px', height: el.offsetHeight + 'px', borderRadius: getComputedStyle(el).borderRadius });
+      host.insertBefore(bg, el); swipe.bg = bg;
+      el.classList.add('swiping');
+    } else return;
+  }
+  ev.preventDefault();
+  swipe.dx = Math.min(0, dx);
+  swipe.el.style.transform = `translateX(${swipe.dx}px)`;
+  swipe.bg.classList.toggle('arm', -swipe.dx > swipe.el.offsetWidth * 0.35);
+}, { passive: false });
+document.addEventListener('touchmove', ev => { if (swipe?.on) ev.preventDefault(); }, { passive: false });
+const swipeEnd = () => {
+  if (!swipe) return;
+  const s0 = swipe; swipe = null;
+  if (!s0.on) return;
+  dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
+  const el = s0.el, w = el.offsetWidth;
+  el.style.transition = 'transform .18s ease';
+  if (-s0.dx > w * 0.35) {
+    el.style.transform = `translateX(${-w - 20}px)`;
+    setTimeout(() => swipeDelete(el.dataset.swipe), 170);
+  } else {
+    el.style.transform = '';
+    setTimeout(() => { s0.bg?.remove(); el.style.transition = ''; el.classList.remove('swiping'); }, 190);
+  }
+};
+addEventListener('pointerup', swipeEnd);
+addEventListener('pointercancel', swipeEnd);
+
 /* ---------- drag to move: long-press an event or task on the timeline ---------- */
 /** Move an event to another day: it's hidden on its own day and a copy lives on the new one (survives calendar syncs). */
 function moveEventDay(fromKey, e, toKey, start, end) {
