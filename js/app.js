@@ -1016,6 +1016,7 @@ function openTaskEdit(t) {
   openSheet(`<div class="tedit">
     <p class="kind">${hab ? 'Habit' : 'Task'}</p>
     <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
+    <p class="lbl">Priority ${tip('High: planned before other tasks, earlier in the day, and started in pieces if needed. Low: planned only when there is time left; it may wait for another day. A close deadline raises the priority on its own.')}</p>
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
 
     <section><p class="lbl">Time needed${t.remaining !== t.min && !hab ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
