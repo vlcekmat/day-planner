@@ -8,6 +8,7 @@ import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleO
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
+import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 U.setLoc(locale());
 
 const { MIN, esc } = U;
@@ -136,7 +137,6 @@ function addClears(root = document) {
 new MutationObserver(() => { tidyLabels(); syncNeeds(); addClears(); }).observe(document.body, { childList: true, subtree: true });
 const keepScroll = fn => { const y = scrollY; fn(); scrollTo(0, y); };
 function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
-const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
 const findBlock = id => plan()?.blocks.find(b => b.id === id);
 const findEv = id => getDay(curDay).events.find(e => e.id === id);
@@ -300,32 +300,7 @@ async function replan({ ask = true, auto = false } = {}) {
   }
 }
 
-function markDone(b, on = true) {
-  const d = getDay(curDay), now = Date.now();
-  if (b.type === 'meal') {
-    if (on) { d.meals[b.meal] = 'done'; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
-    else { delete d.meals[b.meal]; b.done = false; delete b.doneAt; }
-  } else if (b.type === 'task' && findTask(b.taskId)?.habit) {
-    d.habits ||= {};
-    const k = habitKey(findTask(b.taskId), b.occ);
-    if (on) { d.habits[k] = true; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
-    else { delete d.habits[k]; b.done = false; delete b.doneAt; }
-  } else if (b.type === 'task') {
-    const t = findTask(b.taskId);
-    if (on) {
-      if (t) {
-        b.prevRemaining = t.remaining;
-        if (b.part) t.remaining = Math.max(0, t.remaining - (b.end - b.start) / MIN);
-        if (!b.part || t.remaining < 5) { t.done = true; t.doneAt = now; }
-      }
-      b.done = true; if (now > b.start && now < b.end) b.doneAt = now;
-    } else {
-      if (t) { t.done = false; delete t.doneAt; if (b.prevRemaining) t.remaining = b.prevRemaining; }
-      b.done = false; delete b.doneAt;
-    }
-  }
-  save();
-}
+function markDone(b, on = true) { markDoneIn(curDay, b, on); }
 
 function openCheckin(pending) {
   checkin = pending.map(b => ({ b, v: 'no' })); // nothing is ticked off unless you say so
@@ -634,25 +609,9 @@ function blockRow(b, now, host = false) {
     <div class="card" style="min-height:${hgt}px"><div class="t">${b.type === 'travel' ? `<i class="mi">${modeIcon(b.steps?.length && b.steps.every(x => x.type === 'walk') ? 'walk' : b.mode)}</i>` : ''}${esc(b.title)}</div><div class="s">${cur && !b.done && !b.skip ? `<b class="nowtag">Now · ${U.dur(Math.max(1, Math.ceil((b.end - now) / MIN)))} left</b>` : ''}${sub}</div>${cur && !b.done && !b.skip ? `<i class="nowbar" style="--p:${Math.round((now - b.start) / (b.end - b.start) * 100)}%"></i>` : ''}</div>${chk}</div>`;
 }
 
-function savedPlaces() {
-  const seen = new Set(), out = [];
-  for (const p of Object.values(S.places).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))) {
-    if (p.type !== 'addr' || seen.has(U.norm(p.address))) continue;
-    seen.add(U.norm(p.address)); out.push(p);
-    if (out.length >= 4) break;
-  }
-  return out;
-}
 function placePicker(ctx, { remember = true, prefill = '', yes = false, ev = null } = {}) {
-  const chips = [];
-  if (yes) chips.push(['ok', 'Yes, that\'s right']);
   const opts = ev ? titleOptions(ev) : [];
-  opts.forEach((o, i) => chips.push(['opt:' + i, placeLabel(o)]));
-  const has = (type, addr) => opts.some(o => o.type === type && (!addr || U.norm(o.address) === U.norm(addr)));
-  if (S.settings.home && !has('home')) chips.push(['home', 'Home']);
-  if (!has('same')) chips.push(['same', 'Same place as before']);
-  if (!has('online')) chips.push(['online', 'Online / no travel']);
-  savedPlaces().forEach((p, i) => { if (!has('addr', p.address)) chips.push(['saved:' + i, (p.label || p.address).slice(0, 28)]); });
+  const chips = placeChoices(ev, { yes }).map(c => [c.v, c.label]);
   return `<div class="chips">${chips.map(([v, l]) => `<button data-act="place" data-ctx="${ctx}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>
     <div class="addr"><input type="text" placeholder="Name of the place or its address" value="${esc(prefill)}" id="addr-${ctx}" autocomplete="off" enterkeyhint="search" data-lookup><button data-act="place" data-ctx="${ctx}" data-v="addr">Save</button></div>
     ${remember ? `<label class="rem"><input type="checkbox" id="rem-${ctx}" ${opts.length ? '' : 'checked'}> Add as a possible place for “${esc(ev?.title || 'this event')}”</label>` : ''}`;
@@ -869,9 +828,6 @@ const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name |
 const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" aria-label="Help">?</button>`;
 
 const HABIT_WHEN = [['', 'Any time'], ['wake', 'After waking up'], ['bed', 'Before bed'], ['home', 'Arriving home'], ['after', 'After…'], ['before', 'Before…'], ['at', 'At a set time']];
-const habitWhens = t => { const w = t.habit?.when; return Array.isArray(w) ? w : w ? [w] : []; };
-/** Key for "done today": one per moment when a habit happens several times a day. */
-const habitKey = (t, occ) => habitWhens(t).length > 1 && occ != null ? t.id + '#' + occ : t.id;
 function habitText(t, occ) {
   const h = t.habit; if (!h) return '';
   const ws = occ != null ? [occ] : habitWhens(t);
@@ -1873,62 +1829,14 @@ const act = {
     setLegPref(leg, { mode: 'pr', via });
   },
   place({ ctx, v }) {
-    const d = getDay(curDay);
-    let place;
-    if (v === 'home') place = { type: 'home' };
-    else if (v === 'same') place = { type: 'same' };
-    else if (v === 'online') place = { type: 'online' };
-    else if (v.startsWith('saved:')) place = { ...savedPlaces()[+v.slice(6)] };
-    else if (v.startsWith('opt:')) {
-      const e0 = ctx.startsWith('ev:') ? findEv(ctx.slice(3)) : findEv(d.plan.questions[+ctx.slice(1)].ev);
-      place = { ...titleOptions(e0)[+v.slice(4)] };
-    }
-    else if (v === 'addr') {
-      const a = $(`#addr-${CSS.escape(ctx)}`)?.value.trim();
-      if (!a) return toast('Type an address first');
-      place = { type: 'addr', address: a, label: a };
-    }
-    const remember = $(`#rem-${CSS.escape(ctx)}`)?.checked;
-    let e;
-    if (ctx.startsWith('ev:')) e = findEv(ctx.slice(3));
-    else {
-      const q = d.plan.questions[+ctx.slice(1)];
-      e = findEv(q.ev);
-      if (q.kind !== 'where') { // a location string we couldn't resolve → remember the mapping for that text
-        if (v === 'ok') { S.verified[U.norm(locText(e))] = 1; S.verified[U.norm(locText(e)) + '#far'] = 1; }
-        else S.places[locKey(e)] = { ...place, saved: true, usedAt: Date.now() };
-        save(); return replan({ ask: false });
-      }
-    }
-    if (!e || !place) return;
-    e.place = { ...place, saved: true };
-    if (remember) addTitleOption(e, { ...place, usedAt: Date.now() });
-    closeSheet(); save(); replan({ ask: false });
+    const d = getDay(curDay), q = ctx.startsWith('ev:') ? null : d.plan.questions[+ctx.slice(1)];
+    const err = choosePlace(curDay, { q, evId: ctx.startsWith('ev:') ? ctx.slice(3) : null }, v,
+      { address: $(`#addr-${CSS.escape(ctx)}`)?.value || '', remember: !!$(`#rem-${CSS.escape(ctx)}`)?.checked });
+    if (err) return toast(err);
+    if (!q) closeSheet();
+    replan({ ask: false });
   },
-  ans({ i, v }) {
-    const d = getDay(curDay), q = d.plan.questions[+i];
-    if (q.kind === 'overlap') {
-      if (v === 'a') findEv(q.b).skip = true;
-      else if (v === 'b') findEv(q.a).skip = true;
-      else d.okPairs.push(q.a + '|' + q.b);
-    } else if (q.kind === 'taskDuring') {
-      const e = findEv(q.ev);
-      if (v === 'any') ((S.eventRules ||= {})[titleKey(e)] ||= {}).tasks = true;
-      else { const k = v === 'yes' ? 'okTasks' : 'noTasks'; e[k] = [...new Set([...(e[k] || []), q.task])]; }
-    } else if (q.kind === 'mealDuring') {
-      const e = findEv(q.ev);
-      if (v === 'always') ((S.eventRules ||= {})[titleKey(e)] ||= {}).meals = true;
-      else e.mealsOk = v === 'today';
-    } else if (q.kind === 'carry') {
-      (d.carry ||= {})[q.thing] = v === 'yes';
-    } else if (q.kind === 'late') {
-      if (v === 'early') findEv(q.prev).leaveEarly = true;
-      else if (v === 'alt') d.legModes[q.ev] = { mode: q.alt.mode, via: q.alt.via };
-      else if (v === 'skip') findEv(q.ev).skip = true;
-      else d.okLate.push(q.ev);
-    }
-    save(); replan({ ask: false });
-  },
+  ans({ i, v }) { answer(curDay, getDay(curDay).plan.questions[+i], v); replan({ ask: false }); },
   // tasks
   addtask() {
     const ta = $('#newtask') || $('#qtask'); if (!ta) return;

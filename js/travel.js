@@ -80,21 +80,32 @@ async function google(mode, from, to, { arriveBy, departAt, vehicles }) {
 
 // ---- fallback: straight-line estimate via OpenStreetMap geocoding (no key needed) ----
 let geoQueue = Promise.resolve();
+const geoFailed = new Map(), geoPending = new Map(); // lookups that failed recently (not saved) / in progress
 export async function geocode(p) {
   if (p.lat != null) return p;
   const k = pkey(p);
   if (k in S.geo) return S.geo[k] || null;
+  if (Date.now() - (geoFailed.get(k) || 0) < 10 * 60e3) return null; // don't ask again for a while
+  if (geoPending.has(k)) return geoPending.get(k);
   const job = geoQueue.then(async () => {
-    // bias results towards home so "Café X" finds the one nearby
-    const h = S.geo[String(S.settings.home).toLowerCase().trim()];
-    const bias = h ? `&viewbox=${h.lng - 1},${h.lat + .7},${h.lng + 1},${h.lat - .7}` : '';
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1${bias}&q=${encodeURIComponent(p.address)}`);
-    const j = await r.json();
-    S.geo[k] = j[0] ? { lat: +j[0].lat, lng: +j[0].lon } : 0;
-    save();
-    await new Promise(r => setTimeout(r, 1100)); // usage policy: max 1 req/s
-    return S.geo[k] || null;
+    try {
+      // bias results towards home so "Café X" finds the one nearby
+      const h = S.geo[String(S.settings.home).toLowerCase().trim()];
+      const bias = h ? `&viewbox=${h.lng - 1},${h.lat + .7},${h.lng + 1},${h.lat - .7}` : '';
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1${bias}&q=${encodeURIComponent(p.address)}`);
+      if (!r.ok) throw new Error('Address lookup failed (' + r.status + ')');
+      const j = await r.json();
+      S.geo[k] = j[0] ? { lat: +j[0].lat, lng: +j[0].lon } : 0;
+      save();
+      return S.geo[k] || null;
+    } catch (e) {
+      geoFailed.set(k, Date.now()); throw e;
+    } finally {
+      geoPending.delete(k);
+      await new Promise(r => setTimeout(r, 1100)); // usage policy: max 1 request a second, failed ones too
+    }
   });
+  geoPending.set(k, job);
   geoQueue = job.catch(() => {});
   return job;
 }
