@@ -459,19 +459,31 @@ function durChips(id, cur) {
   return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}</div>
     <div class="addr"><input type="number" inputmode="numeric" placeholder="Custom minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`;
 }
+/** Re-render the open task editor in place (keeps it open and keeps the scroll position). */
+function refreshTaskEdit(t) {
+  const panel = $('#sheet .panel'), y = panel.scrollTop;
+  openTaskEdit(t);
+  panel.scrollTop = y;
+}
+const editing = () => sheetOpen && !!$('#ttitle');
+
 function openTaskEdit(t) {
+  const w = t.where;
+  const custom = w?.address && !knownPlaces().some(p => p.key === w.key) ? [{ key: w.key, label: w.label, address: w.address }] : [];
   openSheet(`<h3>Edit task</h3>
-    <input type="text" id="ttitle" value="${esc(t.title)}">
+    <input type="text" id="ttitle" data-id="${t.id}" value="${esc(t.title)}">
     <p class="lbl">Time needed${t.remaining !== t.min ? ` (originally ${U.dur(t.min)})` : ''}</p>${durChips(t.id, t.remaining)}
     <div class="chips"><button class="${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}">★ Important</button>
-    <button data-act="ttop" data-id="${t.id}">Move to top</button>
-    <button data-act="snooze" data-id="${t.id}">Not today</button>${t.notBefore ? `<button data-act="unsnooze" data-id="${t.id}">Do today</button>` : ''}</div>
+    <button data-act="ttop" data-id="${t.id}">${S.tasks[0]?.id === t.id ? 'At the top' : 'Move to top'}</button>
+    ${t.notBefore && t.notBefore > U.todayKey() ? `<button class="on" data-act="unsnooze" data-id="${t.id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${t.id}">Not today</button>`}</div>
     <p class="lbl">Where can you do it?</p>
-    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces()].map(p => `<button class="${(t.where?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${t.id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}">${esc(p.label)}</button>`).join('')}</div>
+    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${t.id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" id="tplace" placeholder="Other place, e.g. Post office, Vinohradská 1"><button data-act="twhere-new" data-id="${t.id}">Set</button></div>
+    ${w?.address ? `<p class="muted small">If you won't be there anyway, I'll plan a trip there and back into your free time.</p>` : ''}
     <p class="lbl">What do you need for it?</p>
     <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${t.id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
     <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${t.id}">Add</button></div>
-    <button class="primary" data-act="tsave" data-id="${t.id}">Save</button>
+    <button class="primary" data-act="tsave" data-id="${t.id}">Done</button>
     <button class="danger" data-act="tdel" data-id="${t.id}">Delete task</button>`);
 }
 
@@ -609,8 +621,12 @@ const act = {
     if (b.done) markDone(b, false);
     b.done = false; closeSheet(); save(); replan({ ask: false });
   },
-  snooze({ id }) { const t = findTask(id); t.notBefore = U.addDays(U.todayKey(), 1); closeSheet(); touch(); toast('Moved to tomorrow'); view === 'today' ? replan({ ask: false }) : render(); },
-  unsnooze({ id }) { delete findTask(id).notBefore; closeSheet(); touch(); render(); },
+  snooze({ id }) {
+    const t = findTask(id); t.notBefore = U.addDays(U.todayKey(), 1); touch();
+    if (editing()) return refreshTaskEdit(t);
+    closeSheet(); toast('Moved to tomorrow'); view === 'today' ? replan({ ask: false }) : render();
+  },
+  unsnooze({ id }) { const t = findTask(id); delete t.notBefore; touch(); if (editing()) return refreshTaskEdit(t); closeSheet(); render(); },
   'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
   'opt-del'({ id, i }) { const e = findEv(id); removeTitleOption(e, +i); save(); openBlock(findBlock('ev-' + id)); dirty = true; },
   'ev-rule'({ id, r }) {
@@ -721,17 +737,19 @@ const act = {
     t.done = !t.done; t.done ? (t.doneAt = Date.now()) : delete t.doneAt;
     touch(); render();
   },
-  tprio({ id }) { const t = findTask(id); t.prio = !t.prio; touch(); sheetOpen ? openTaskEdit(t) : render(); },
+  tprio({ id }) { const t = findTask(id); t.prio = !t.prio; touch(); editing() ? refreshTaskEdit(t) : render(); },
   tdur({ id }) { const t = findTask(id); openSheet(`<h3>${esc(t.title)}</h3><p class="lbl">How long will it take?</p>${durChips(id, t.remaining)}`); },
   setdur({ id, m }) {
     const t = findTask(id);
     const v = m === 'custom' ? parseInt($('#cdur')?.value) : +m;
     if (!v || v < 1) return toast('Enter minutes');
-    t.min = t.remaining = v; touch(); closeSheet(); render();
+    t.min = t.remaining = v; touch();
+    if (editing()) return refreshTaskEdit(t);
+    closeSheet(); render();
   },
   'edit-task'({ id }) { const t = findTask(id); if (t) openTaskEdit(t); },
   tsave({ id }) { const t = findTask(id); const v = $('#ttitle').value.trim(); if (v) t.title = v; touch(); closeSheet(); render(); },
-  ttop({ id }) { const i = S.tasks.findIndex(t => t.id === id); S.tasks.unshift(...S.tasks.splice(i, 1)); touch(); closeSheet(); render(); },
+  ttop({ id }) { const i = S.tasks.findIndex(t => t.id === id); S.tasks.unshift(...S.tasks.splice(i, 1)); touch(); editing() ? refreshTaskEdit(findTask(id)) : (closeSheet(), render()); },
   tdel({ id }) { S.tasks = S.tasks.filter(t => t.id !== id); touch(); closeSheet(); render(); },
   'clear-done'() { S.tasks = S.tasks.filter(t => !t.done); save(); render(); },
   // events / import
@@ -784,12 +802,17 @@ const act = {
   },
   copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
   // settings
-  twhere({ id, k, l }) { const t = findTask(id); t.title = $('#ttitle')?.value.trim() || t.title; if (k) t.where = { key: k, label: l }; else delete t.where; touch(); openTaskEdit(t); },
+  twhere({ id, k, l, a }) { const t = findTask(id); if (k) t.where = { key: k, label: l, ...(a ? { address: a } : {}) }; else delete t.where; touch(); refreshTaskEdit(t); },
+  'twhere-new'({ id }) {
+    const a = $('#tplace').value.trim(); if (!a) return toast('Type a place or address');
+    findTask(id).where = { key: 'a:' + U.norm(a), label: a.split(',')[0].trim(), address: a };
+    touch(); refreshTaskEdit(findTask(id));
+  },
   tneed({ id, th }) {
-    const t = findTask(id); t.title = $('#ttitle')?.value.trim() || t.title;
+    const t = findTask(id);
     const n = t.needs || []; t.needs = n.includes(th) ? n.filter(x => x !== th) : [...n, th];
     if (!t.needs.length) delete t.needs;
-    touch(); openTaskEdit(t);
+    touch(); refreshTaskEdit(t);
   },
   'tneed-new'({ id }) {
     const name = $('#newthing').value.trim(); if (!name) return;
@@ -844,7 +867,9 @@ document.addEventListener('click', e => {
   if (fn) { e.stopPropagation(); fn({ ...el.dataset }, el); }
 });
 function onBind(e) {
-  const el = e.target; const path = el.dataset?.bind; if (!path) return;
+  const el = e.target;
+  if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
+  const path = el.dataset?.bind; if (!path) return;
   let v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number') v = el.value === '' ? 0 : +el.value;
   setPath(path, v);
