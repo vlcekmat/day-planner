@@ -1,0 +1,690 @@
+import { S, save, saveNow, getDay, replaceAll } from './store.js';
+import * as U from './util.js';
+import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
+import { parseEvents, importEvents } from './calendar.js';
+import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
+import { legPref } from './plan.js';
+
+const { MIN, esc } = U;
+const $ = s => document.querySelector(s);
+const main = $('#main');
+let view = 'today', curDay = U.todayKey(), planning = null, dirty = false, scrollNow = true, sheetOpen = false;
+let checkin = null, resetArmed = false;
+
+// ───────────────────────── helpers ─────────────────────────
+function toast(msg, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button data-act="toast-act">${esc(action.label)}</button>` : ''}`;
+  t.classList.add('show');
+  toast.action = action?.fn;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), action ? 6000 : 3000);
+}
+function openSheet(html) {
+  $('#sheet .body').innerHTML = html;
+  $('#sheet').classList.add('open');
+  sheetOpen = true;
+}
+function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
+const findTask = id => S.tasks.find(t => t.id === id);
+const plan = () => getDay(curDay).plan;
+const findBlock = id => plan()?.blocks.find(b => b.id === id);
+const findEv = id => getDay(curDay).events.find(e => e.id === id);
+const touch = () => { dirty = true; save(); };
+const svg = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
+  tasks: svg('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M3.5 6.5l1.5 1.5 2.5-3M3.5 12l1.5 1.5 2.5-3M3.5 17.5l1.5 1.5 2.5-3"/>'),
+  settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+};
+const modeIcon = () => '';
+
+// ───────────────────────── planning ─────────────────────────
+async function replan({ ask = true } = {}) {
+  if (planning) return;
+  const d = getDay(curDay), now = Date.now();
+  if (ask && curDay === U.todayKey() && d.plan) {
+    const pending = d.plan.blocks.filter(b => (b.type === 'task' || b.type === 'meal') && !b.done && b.start < now);
+    if (pending.length) return openCheckin(pending);
+  }
+  planning = 'Planning…'; render();
+  try {
+    d.plan = await buildPlan(curDay, msg => { planning = msg; const el = $('#progress'); if (el) el.textContent = msg; });
+    dirty = false; scrollNow = true;
+  } catch (e) {
+    console.error(e); toast('Planning failed: ' + e.message);
+  }
+  planning = null; saveNow(); render();
+}
+
+function markDone(b, on = true) {
+  const d = getDay(curDay), now = Date.now();
+  if (b.type === 'meal') {
+    if (on) { d.meals[b.meal] = 'done'; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
+    else { delete d.meals[b.meal]; b.done = false; delete b.doneAt; }
+  } else if (b.type === 'task') {
+    const t = findTask(b.taskId);
+    if (on) {
+      if (t) {
+        b.prevRemaining = t.remaining;
+        if (b.part) t.remaining = Math.max(0, t.remaining - (b.end - b.start) / MIN);
+        if (!b.part || t.remaining < 5) { t.done = true; t.doneAt = now; }
+      }
+      b.done = true; if (now > b.start && now < b.end) b.doneAt = now;
+    } else {
+      if (t) { t.done = false; delete t.doneAt; if (b.prevRemaining) t.remaining = b.prevRemaining; }
+      b.done = false; delete b.doneAt;
+    }
+  }
+  save();
+}
+
+function openCheckin(pending) {
+  const now = Date.now();
+  checkin = pending.map(b => ({ b, v: b.type === 'meal' && b.end <= now ? 'done' : 'no' }));
+  renderCheckin();
+}
+function renderCheckin() {
+  const now = Date.now();
+  openSheet(`<h3>Quick check-in</h3><p class="muted">What happened with these? Then I'll plan the rest of your day.</p>
+    ${checkin.map((c, i) => {
+      const opts = c.b.type === 'meal' ? [['done', 'Eaten'], ['skip', 'Skipped'], ['no', 'Not yet']] : [['done', 'Done'], ['part', c.b.end > now ? 'Still on it' : 'Partly'], ['no', 'Not yet']];
+      return `<div class="ci"><div><b>${esc(c.b.title)}</b><small>${U.fmt(c.b.start)}–${U.fmt(c.b.end)}</small></div>
+        <div class="seg">${opts.map(([v, l]) => `<button class="${c.v === v ? 'on' : ''}" data-act="ci" data-i="${i}" data-v="${v}">${l}</button>`).join('')}</div></div>`;
+    }).join('')}
+    <button class="primary" data-act="ci-go">↻ Replan rest of day</button>`);
+}
+function applyCheckin() {
+  const d = getDay(curDay), now = Date.now();
+  for (const { b, v } of checkin) {
+    if (b.type === 'meal') {
+      if (v === 'done') markDone(b);
+      else if (v === 'skip') d.meals[b.meal] = 'skipped';
+    } else if (v === 'done') markDone(b);
+    else if (v === 'part') {
+      const t = findTask(b.taskId);
+      if (t) {
+        const spent = b.end > now ? now - b.start : (b.end - b.start) / 2;
+        t.remaining = Math.max(10, Math.round(t.remaining - spent / MIN));
+        t.first = true;
+      }
+      b.done = true; b.partial = true; b.doneAt = Math.min(now, b.end);
+    }
+  }
+  closeSheet();
+  replan({ ask: false });
+}
+
+// ───────────────────────── calendar import ─────────────────────────
+function doImport(text, quiet) {
+  const list = parseEvents(text);
+  if (!list.length) { if (!quiet) toast('No events found in that text'); return false; }
+  const r = importEvents(list);
+  saveNow();
+  toast(`${r.count} event${r.count === 1 ? '' : 's'} imported`);
+  return r;
+}
+function handleHash() {
+  const h = location.hash;
+  if (!h.startsWith('#cal=')) return false;
+  let text = h.slice(5);
+  for (let i = 0; i < 3 && /%[0-9A-F]{2}/i.test(text); i++) { try { text = decodeURIComponent(text); } catch { break; } }
+  history.replaceState(null, '', location.pathname + location.search);
+  const r = doImport(text);
+  view = 'today'; curDay = U.todayKey();
+  if (!r) toast('No events today — planning tasks & meals');
+  replan();
+  return true;
+}
+
+// ───────────────────────── views ─────────────────────────
+function render() {
+  const n = S.tasks.filter(t => !t.done).length;
+  $('#tabs').innerHTML = [['today', ICONS.today, 'Today'], ['tasks', ICONS.tasks, 'Tasks'], ['settings', ICONS.settings, 'Settings']]
+    .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
+  $('#fab').hidden = view !== 'today';
+  if (view === 'today') renderToday(); else if (view === 'tasks') renderTasks(); else renderSettings();
+}
+
+function renderToday() {
+  const d = getDay(curDay), p = d.plan, now = Date.now(), isToday = curDay === U.todayKey();
+  const st = S.settings;
+  let h = `<header class="top">
+    <button class="nav" data-act="day" data-n="-1" aria-label="Previous day">‹</button>
+    <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
+    <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
+    <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
+  </header>`;
+
+  if (!st.onboarded) h += welcomeCard();
+  if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
+
+  if (!p) {
+    const nEv = d.events.filter(e => !e.allDay).length, nT = S.tasks.filter(t => !t.done).length;
+    h += `<div class="empty">
+      <p>${nEv} event${nEv === 1 ? '' : 's'} · ${nT} task${nT === 1 ? '' : 's'}</p>
+      <button class="primary" data-act="replan">Plan my day</button>
+      <p class="muted small">Tip: run your <b>“Plan my day”</b> Shortcut to pull in today's calendar automatically (see Settings).</p></div>`;
+    main.innerHTML = h; return;
+  }
+
+  if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
+  p.questions.forEach((q, i) => { h += questionCard(q, i, d); });
+  for (const w of p.warnings) h += `<div class="warn">${esc(w)}</div>`;
+
+  h += '<div class="timeline">';
+  let cursor = null, nowPlaced = !isToday;
+  const nowLine = () => `<div class="nowline" id="nowline"><span>${U.fmt(now)}</span></div>`;
+  for (const b of p.blocks) {
+    if (!nowPlaced && b.start > now) { h += nowLine(); nowPlaced = true; }
+    if (cursor != null && b.start - cursor >= 10 * MIN && !b.skip) h += `<div class="free"><span>${U.fmt(cursor)}</span>Free · ${U.dur((b.start - cursor) / MIN)}</div>`;
+    h += blockRow(b, now);
+    if (!b.skip) cursor = Math.max(cursor ?? b.end, b.end);
+  }
+  if (!nowPlaced && now < (p.dayEnd || 0) + 3 * 3600e3) h += nowLine();
+  if (!p.blocks.length) h += `<p class="muted center">Nothing planned. Add tasks or events with the + button</p>`;
+  h += '</div>';
+
+  if (p.unplaced?.length) {
+    h += `<div class="card-box"><b>Didn't fit today</b> <span class="muted">(stays on your list for tomorrow)</span>
+      ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}">${esc(u.title)} <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
+  }
+  h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}${dirty ? ' · <b>changes pending — tap Replan</b>' : ''}</p>`;
+  main.innerHTML = h;
+  if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
+}
+
+function blockRow(b, now) {
+  const cur = now >= b.start && now < b.end, past = b.end <= now;
+  const len = (b.end - b.start) / MIN;
+  const hgt = Math.round(Math.min(170, Math.max(54, len * 1.15)));
+  let icon = '', sub = '';
+  if (b.type === 'event') {
+    icon = '';
+    sub = b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '';
+    if (b.how && !b.skip) sub += `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>`;
+  } else if (b.type === 'travel') {
+    icon = modeIcon(b.mode);
+    sub = `${esc(b.summary || MODE_LABEL[b.mode] || '')}${b.warn ? `<br><b class="bad">${esc(b.warn)}</b>` : ''}`;
+  } else if (b.type === 'meal') {
+     sub = U.dur(len);
+  } else {
+    icon = ''; sub = U.dur(len) + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '');
+  }
+  const chk = (b.type === 'task' || b.type === 'meal')
+    ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
+  return `<div class="row ${b.type}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}" data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
+    <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
+    <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div>${chk}</div>`;
+}
+
+function savedPlaces() {
+  const seen = new Set(), out = [];
+  for (const p of Object.values(S.places).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))) {
+    if (p.type !== 'addr' || seen.has(U.norm(p.address))) continue;
+    seen.add(U.norm(p.address)); out.push(p);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+function placePicker(ctx, { remember = true, prefill = '', yes = false } = {}) {
+  const chips = [];
+  if (yes) chips.push(['ok', 'Yes, that\'s right']);
+  if (S.settings.home) chips.push(['home', 'Home']);
+  chips.push(['same', 'Same place as before'], ['online', 'Online / no travel']);
+  savedPlaces().forEach((p, i) => chips.push(['saved:' + i, '' + (p.label || p.address).slice(0, 28)]));
+  return `<div class="chips">${chips.map(([v, l]) => `<button data-act="place" data-ctx="${ctx}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" placeholder="Type an address…" value="${esc(prefill)}" id="addr-${ctx}" autocomplete="street-address" enterkeyhint="done"><button data-act="place" data-ctx="${ctx}" data-v="addr">Save</button></div>
+    ${remember ? `<label class="rem"><input type="checkbox" id="rem-${ctx}" checked> Remember for this event name</label>` : ''}`;
+}
+
+function questionCard(q, i, d) {
+  const ev = id => d.events.find(e => e.id === id) || { title: '?', start: 0, end: 0 };
+  const when = e => `${U.fmt(e.start)}–${U.fmt(e.end)}`;
+  if (q.kind === 'where') {
+    const e = ev(q.ev);
+    return `<div class="q"><b>Where is “${esc(e.title)}”?</b><small>${when(e)} · no location in calendar</small>${placePicker('q' + i)}</div>`;
+  }
+  if (q.kind === 'unclear' || q.kind === 'partial') {
+    const e = ev(q.ev);
+    return `<div class="q"><b>${q.kind === 'unclear' ? `Can't find “${esc(locText(e))}” on the map` : q.far ? `“${esc(locText(e))}” — the place I found is ~${U.dur(q.far)} away. Is that right?` : `Is “${esc(locText(e))}” the right place?`}</b>
+      <small>${esc(e.title)} · ${when(e)}</small>${placePicker('q' + i, { remember: false, prefill: locText(e), yes: q.kind === 'partial' })}</div>`;
+  }
+  if (q.kind === 'overlap') {
+    const a = ev(q.a), b = ev(q.b);
+    return `<div class="q"><b>These overlap — which will you go to?</b><small>“${esc(a.title)}” ${when(a)} and “${esc(b.title)}” ${when(b)}</small>
+      <div class="chips"><button data-act="ans" data-i="${i}" data-v="a">${esc(a.title)}</button><button data-act="ans" data-i="${i}" data-v="b">${esc(b.title)}</button><button data-act="ans" data-i="${i}" data-v="both">Both are fine</button></div></div>`;
+  }
+  if (q.kind === 'late') {
+    const e = ev(q.ev), pr = ev(q.prev);
+    return `<div class="q"><b>You can't make “${esc(e.title)}” on time</b><small>Travel takes ${q.need} min but “${esc(pr.title)}” ends ${q.have} min before — ~${q.late} min late.</small>
+      <div class="chips"><button data-act="ans" data-i="${i}" data-v="early">Leave “${esc(pr.title)}” early</button>
+      ${q.alt ? `<button data-act="ans" data-i="${i}" data-v="alt">${MODE_LABEL[q.alt.mode]} instead (arrive ${U.fmt(q.alt.arrive)})</button>` : ''}
+      <button data-act="ans" data-i="${i}" data-v="skip">Skip “${esc(e.title)}”</button><button data-act="ans" data-i="${i}" data-v="late">I'll be late</button></div></div>`;
+  }
+  return '';
+}
+
+function welcomeCard() {
+  return `<div class="welcome"><h3>Welcome! Quick setup</h3>
+    <label>1. Your home address<input type="text" data-bind="settings.home" value="${esc(S.settings.home)}" placeholder="Street, city" autocomplete="street-address"></label>
+    <p>2. Connect your calendar — one-time Shortcut setup in <a href="#" data-act="tab" data-v="settings">Settings</a>.</p>
+    <p>3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).</p>
+    <p>4. Add your tasks in the <a href="#" data-act="tab" data-v="tasks">Tasks</a> tab, then tap <b>Plan my day</b>.</p>
+    <button class="primary" data-act="onboarded">Got it</button></div>`;
+}
+
+// ───────────────────────── block sheets ─────────────────────────
+function openBlock(b) {
+  const d = getDay(curDay);
+  const time = `${U.fmt(b.start)} – ${U.fmt(b.end)} · ${U.dur((b.end - b.start) / MIN)}`;
+  if (b.type === 'task') {
+    const t = findTask(b.taskId);
+    openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${time}${t && !t.done ? ` · ${U.dur(t.remaining)} left in total` : ''}</p>
+      <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not done' : '✓ Done'}</button>
+      ${t ? `<p class="lbl">Needs more time?</p><div class="chips"><button data-act="more" data-id="${b.id}" data-m="15">+15 min</button><button data-act="more" data-id="${b.id}" data-m="30">+30 min</button><button data-act="more" data-id="${b.id}" data-m="60">+1 h</button></div>
+      <button data-act="snooze" data-id="${t.id}">Not today — move to tomorrow</button>
+      <button data-act="edit-task" data-id="${t.id}">Edit task…</button>` : ''}`);
+  } else if (b.type === 'meal') {
+    openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${time}</p>
+      <button class="primary" data-act="sheet-check" data-id="${b.id}">${b.done ? 'Not eaten' : '✓ Eaten'}</button>
+      <button data-act="skip-meal" data-k="${b.meal}">Skip ${esc(b.title.toLowerCase())} today</button>`);
+  } else if (b.type === 'event') {
+    const e = findEv(b.ev); if (!e) return;
+    const p = placeFor(e);
+    const where = p.type === 'online' ? 'Online / no travel' : p.type === 'same' ? 'Same place as before' : p.type === 'home' ? 'Home' : p.type === 'addr' ? '' + esc(p.address) : 'Unknown';
+    openSheet(`<h3>${esc(e.title)}</h3><p class="muted">${U.fmt(e.start)} – ${U.fmt(e.end)}${e.source === 'manual' ? ' · added manually' : ''}</p>
+      <p><b>Where:</b> ${where}</p>
+      ${b.how ? `<p class="lbl">How to get there · leave ${U.fmt(b.how.leave)}</p>${stepList(b.how.steps)}<button data-act="open" data-id="${b.how.leg}">Change how I get there</button>` : ''}
+      ${p.type === 'addr' ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}" target="_blank" rel="noopener">Open in Maps</a>` : ''}
+      <p class="lbl">Change location</p>${placePicker('ev:' + e.id, { prefill: locText(e) })}
+      <button data-act="ev-skip" data-id="${e.id}">${e.skip ? 'I\'m going after all' : 'Skip this event'}</button>
+      ${e.source === 'manual' ? `<button class="danger" data-act="ev-del" data-id="${e.id}">Delete event</button>` : ''}`);
+  } else if (b.type === 'travel') {
+    openTravel(b);
+  }
+}
+
+const stepList = steps => `<ol class="route">${(steps || []).map(st => `<li class="st-${st.type}">${esc(st.text)}</li>`).join('')}</ol>`;
+
+function openTravel(b) {
+  const d = getDay(curDay), pref = legPref(d.legModes[b.leg]);
+  const veh = pref.vehicles || [];
+  const optBtn = (o, i) => `<button class="opt ${o.mode === b.mode && (o.via?.address || '') === (b.via?.address || '') ? 'on' : ''}" data-act="pick-opt" data-id="${b.id}" data-i="${i}">
+      <b>${MODE_LABEL[o.mode]}${o.via ? ` via ${esc(o.via.name || o.via.address)}` : ''}</b>
+      <span>Leave ${U.fmt(o.leave)}, arrive ${U.fmt(o.arrive)} · ${U.dur((o.arrive - o.leave) / MIN)}</span><small>${esc(o.summary || '')}</small></button>`;
+  const nav = b.via
+    ? `<a class="btn" href="${navUrl(b.from, { address: b.via.address }, b.from && b.via && b.steps?.[0]?.type === 'car' ? 'car' : 'transit')}" target="_blank" rel="noopener">Directions to ${esc(b.via.name || b.via.address)}</a>
+       <a class="btn" href="${navUrl({ address: b.via.address }, b.to, b.steps?.at(-1)?.type === 'car' ? 'car' : 'transit')}" target="_blank" rel="noopener">Directions from ${esc(b.via.name || b.via.address)}</a>`
+    : `<a class="btn primary" href="${navUrl(b.from, b.to, b.mode)}" target="_blank" rel="noopener">Open directions in Google Maps</a>`;
+  openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${esc(b.from?.label || '')} → ${esc(b.to?.label || '')}</p>
+    ${b.warn ? `<p class="bad">${esc(b.warn)}</p>` : ''}
+    <p class="lbl">Your route · leave ${U.fmt(b.start)}</p>${stepList(b.steps)}
+    ${nav}
+    <p class="lbl">Choose how to get there</p>
+    ${(b.options || []).map(optBtn).join('')}
+    <div class="chips">${['walk', 'bike'].filter(m => !(b.options || []).some(o => o.mode === m)).map(m => `<button data-act="pick-mode" data-leg="${b.leg}" data-m="${m}">${MODE_LABEL[m]}</button>`).join('')}</div>
+    <p class="lbl">Public transport — use only</p>
+    <div class="chips">${VEHICLES.map(([v, l]) => `<button class="${veh.includes(v) ? 'on' : ''}" data-act="veh" data-leg="${b.leg}" data-v="${v}">${l}</button>`).join('')}${veh.length ? `<button data-act="veh" data-leg="${b.leg}" data-v="">Any</button>` : ''}</div>
+    ${S.settings.hasCar !== false ? `<p class="lbl">Drive to a station, then public transport</p>
+    <div class="addr"><input type="text" id="via-addr" placeholder="e.g. a train station or P+R"><button data-act="via-new" data-leg="${b.leg}">Use</button></div>
+    <label class="rem"><input type="checkbox" id="via-rem" checked> Save as a transfer point</label>` : ''}
+    ${pref.mode || veh.length ? `<button data-act="pick-mode" data-leg="${b.leg}" data-m="">Reset to my default (${MODE_LABEL[S.settings.mode]})</button>` : ''}
+    ${b.est ? '<p class="muted small">Times are rough estimates. Add a Google Maps key in Settings for live traffic and timetables.</p>' : ''}`);
+}
+
+function setLegPref(leg, patch) {
+  const d = getDay(curDay);
+  const next = { ...legPref(d.legModes[leg]), ...patch };
+  if (!next.mode && !next.vehicles?.length) delete d.legModes[leg]; else d.legModes[leg] = next;
+  closeSheet(); save(); replan({ ask: false });
+}
+
+// ───────────────────────── tasks ─────────────────────────
+function addTasks(text) {
+  const lines = String(text).split(/\n+/).map(U.parseTaskLine).filter(Boolean);
+  for (const l of lines) {
+    const min = l.min || +S.settings.defaultTaskMin || 30;
+    S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, prio: l.prio, created: Date.now() });
+  }
+  if (lines.length) touch();
+  return lines.length;
+}
+
+function renderTasks() {
+  const today = U.todayKey();
+  const active = S.tasks.filter(t => !t.done && (!t.notBefore || t.notBefore <= today));
+  const later = S.tasks.filter(t => !t.done && t.notBefore && t.notBefore > today);
+  const done = S.tasks.filter(t => t.done);
+  const total = active.reduce((a, t) => a + t.remaining, 0);
+  const row = t => `<li data-act="edit-task" data-id="${t.id}">
+    <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
+    <span class="tt">${esc(t.title)}${t.notBefore && !t.done ? `<small>from ${U.dayLabel(t.notBefore)}</small>` : ''}</span>
+    <button class="chip" data-act="tdur" data-id="${t.id}">${U.dur(t.remaining)}</button>
+    <button class="star ${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}" aria-label="Important">★</button></li>`;
+  main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add task… e.g. “Gym 1h” or “!Report 90m”" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button></div>
+    <p class="hint">Paste a whole list — one task per line. <b>!</b> = important · no time given = ${S.settings.defaultTaskMin} min. Unfinished tasks roll over automatically.</p>
+    <ul class="tasks">${active.map(row).join('') || '<li class="muted center">No tasks — add some above </li>'}</ul>
+    ${later.length ? `<h4>Later</h4><ul class="tasks">${later.map(row).join('')}</ul>` : ''}
+    ${done.length ? `<details><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
+    ${dirty ? `<div class="sticky"><button class="primary" data-act="plan-now">Update ${U.dayLabel(curDay).toLowerCase()}'s plan</button></div>` : ''}`;
+  const ta = $('#newtask');
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; });
+}
+
+function durChips(id, cur) {
+  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}</div>
+    <div class="addr"><input type="number" inputmode="numeric" placeholder="Custom minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`;
+}
+function openTaskEdit(t) {
+  openSheet(`<h3>Edit task</h3>
+    <input type="text" id="ttitle" value="${esc(t.title)}">
+    <p class="lbl">Time needed${t.remaining !== t.min ? ` (originally ${U.dur(t.min)})` : ''}</p>${durChips(t.id, t.remaining)}
+    <div class="chips"><button class="${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}">★ Important</button>
+    <button data-act="ttop" data-id="${t.id}">Move to top</button>
+    <button data-act="snooze" data-id="${t.id}">Not today</button>${t.notBefore ? `<button data-act="unsnooze" data-id="${t.id}">Do today</button>` : ''}</div>
+    <button class="primary" data-act="tsave" data-id="${t.id}">Save</button>
+    <button class="danger" data-act="tdel" data-id="${t.id}">Delete task</button>`);
+}
+
+// ───────────────────────── settings ─────────────────────────
+function renderSettings() {
+  const st = S.settings;
+  const url = location.origin + location.pathname;
+  const bind = (path, val, attrs = '') => `data-bind="${path}" value="${esc(val)}" ${attrs}`;
+  const places = Object.entries(S.places);
+  main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Everything saves automatically</small></div></header>
+
+  <section><h4>Calendar</h4>
+    <details ${st.onboarded ? '' : 'open'}><summary>Set up the “Plan my day” Shortcut (one time, ~3 min)</summary>
+    <ol class="steps">
+      <li>Open the <b>Shortcuts</b> app → <b>＋</b> → name it <b>Plan my day</b>.</li>
+      <li>Add action <b>Find Calendar Events</b>. Tap <i>Add Filter</i> → <b>Start Date</b> <b>is today</b>. Turn <i>Limit</i> off. <small>(To plan tomorrow in the evening use “is in the next 2 days”.)</small></li>
+      <li>Add <b>Repeat with Each</b> (it uses the Calendar Events).</li>
+      <li>Inside the repeat add <b>Dictionary</b> with 5 <i>Text</i> items:
+        <ul><li><code>t</code> → <i>Repeat Item</i> → <b>Title</b></li>
+        <li><code>s</code> → <i>Repeat Item</i> → <b>Start Date</b>, then tap it and set <b>Date Format: ISO 8601</b> (include time)</li>
+        <li><code>e</code> → <b>End Date</b>, same ISO 8601 format</li>
+        <li><code>l</code> → <b>Location</b></li>
+        <li><code>a</code> → <b>Is All Day</b></li></ul></li>
+      <li>After <i>End Repeat</i> add <b>Text</b> containing just the <b>Repeat Results</b> variable.</li>
+      <li>Add <b>URL Encode</b> (encodes the Text).</li>
+      <li>Add <b>Text</b>: <code class="sel">${esc(url)}#cal=</code> followed by the <b>URL Encoded Text</b> variable. <button class="mini" data-act="copy" data-v="${esc(url)}#cal=">Copy</button></li>
+      <li>Add <b>Open URLs</b> (with that Text).</li>
+      <li>Tap the shortcut name → <b>Add to Home Screen</b>. That icon is now your planner: one tap = today's calendar + fresh plan.</li>
+    </ol>
+    <p class="muted small">Works with every calendar on your iPhone (iCloud, Google, Outlook…). Re-run it any time your calendar changes — your answers and done items are kept.</p>
+    <p class="muted small">Prefer the copy/paste route? End the shortcut with <b>Copy to Clipboard</b> instead and use the button below.</p></details>
+    <button data-act="clip">Import events from clipboard</button>
+    <button data-act="add-event">+ Add an event manually</button>
+  </section>
+
+  <section><h4>Travel</h4>
+    <label>Home address<input type="text" ${bind('settings.home', st.home)} placeholder="Street, city" autocomplete="street-address"></label>
+    <label class="tog">Start from my current GPS location when replanning<input type="checkbox" data-bind="settings.useGps" ${st.useGps ? 'checked' : ''}></label>
+    <label class="tog">I have a car available<input type="checkbox" data-bind="settings.hasCar" ${st.hasCar !== false ? 'checked' : ''}></label>
+    <label>Preferred way to travel<select data-bind="settings.mode">${Object.entries(MODE_LABEL).filter(([k]) => k !== 'walk' && k !== 'bike').map(([k, l]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>Arrive early by (min)<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
+    <label class="tog">Plan the trip back home at the end of the day<input type="checkbox" data-bind="settings.returnHome" ${st.returnHome ? 'checked' : ''}></label>
+    <p class="lbl">Transfer points <span class="muted">(e.g. the train station or P+R where you park and continue by public transport)</span></p>
+    ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}"></button></div>`).join('')}
+    <button class="mini" data-act="pr-add">+ Add transfer point</button>
+    <label>Google Maps API key <span class="muted">(stored only on this phone)</span><input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
+    <button class="mini" data-act="test-key">Test key</button>
+    <details><summary>How to get a free key (~5 min)</summary><ol class="steps">
+      <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>, create a project and add a billing account (the monthly free tier easily covers personal use).</li>
+      <li>APIs & Services → Library → enable <b>Routes API</b>.</li>
+      <li>Credentials → Create credentials → <b>API key</b>.</li>
+      <li>Edit the key → Application restrictions: <b>Websites</b> → add <code>${esc(location.origin)}/*</code>. API restrictions: <b>Routes API</b> only.</li>
+      <li>Paste it above. It gives live traffic for car trips and real timetables for public transport.</li></ol></details>
+  </section>
+
+  <section><h4>Day</h4>
+    <div class="two"><label>Day starts<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Day ends<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
+    <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
+    <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
+  </section>
+
+  <section><h4>Meals</h4>
+    ${MEALS.map(m => { const c = st.meals[m.k]; return `<div class="meal">
+      <label class="tog"><b>${m.name}</b><input type="checkbox" data-bind="settings.meals.${m.k}.on" ${c.on ? 'checked' : ''}></label>
+      <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div></div>`; }).join('')}
+  </section>
+
+  <section><h4>Remembered places</h4>
+    ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}"></button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
+  </section>
+
+  <section><h4>Data</h4>
+    <p class="muted small">Saved on this phone automatically. Export a backup now and then.</p>
+    <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
+    <button class="danger" data-act="reset">${resetArmed ? 'Tap again to erase everything' : 'Erase all data'}</button>
+  </section>`;
+  $('#importfile').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { replaceAll(JSON.parse(await f.text())); toast('Backup restored'); render(); } catch { toast('That file is not a valid backup'); }
+  });
+}
+
+function setPath(path, val) {
+  const parts = path.split('.');
+  let o = S;
+  for (const p of parts.slice(0, -1)) o = o[p];
+  o[parts.at(-1)] = val;
+}
+
+function openAddEvent() {
+  const now = new Date(U.ceil5(Date.now() + 30 * MIN));
+  const hm = t => `${U.pad(t.getHours())}:${U.pad(t.getMinutes())}`;
+  openSheet(`<h3>Add event · ${U.dayLabel(curDay)}</h3>
+    <input type="text" id="evt" placeholder="What?">
+    <div class="two"><label>Start<input type="time" id="evs" value="${hm(now)}"></label><label>End<input type="time" id="eve" value="${hm(new Date(+now + 3600e3))}"></label></div>
+    <input type="text" id="evl" placeholder="Where? (address, or leave empty)">
+    <button class="primary" data-act="ev-save">Add & replan</button>`);
+  setTimeout(() => $('#evt')?.focus(), 300);
+}
+
+// ───────────────────────── actions ─────────────────────────
+const act = {
+  tab({ v }) { view = v; if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) return replan(); } render(); window.scrollTo(0, 0); },
+  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); if (!getDay(curDay).plan && curDay >= U.todayKey()) replan(); },
+  'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
+  replan() { replan(); },
+  'plan-now'() { view = 'today'; replan(); },
+  onboarded() { S.settings.onboarded = true; save(); render(); },
+  open({ id }) { const b = findBlock(id); if (b) openBlock(b); },
+  check({ id }) {
+    const b = findBlock(id); if (!b) return;
+    markDone(b, !b.done);
+    if (b.done && navigator.vibrate) navigator.vibrate(10);
+    render();
+    if (b.done && b.end - Date.now() > 10 * MIN) toast('Finished early ', { label: 'Replan', fn: () => replan() });
+  },
+  'sheet-check'({ id }) { closeSheet(); act.check({ id }); },
+  ci({ i, v }) { checkin[+i].v = v; renderCheckin(); },
+  'ci-go'() { applyCheckin(); },
+  more({ id, m }) {
+    const b = findBlock(id), t = b && findTask(b.taskId); if (!t) return;
+    t.remaining += +m; t.min = Math.max(t.min, t.remaining);
+    if (b.start <= Date.now()) t.first = true;
+    if (b.done) markDone(b, false);
+    b.done = false; closeSheet(); save(); replan({ ask: false });
+  },
+  snooze({ id }) { const t = findTask(id); t.notBefore = U.addDays(U.todayKey(), 1); closeSheet(); touch(); toast('Moved to tomorrow'); view === 'today' ? replan({ ask: false }) : render(); },
+  unsnooze({ id }) { delete findTask(id).notBefore; closeSheet(); touch(); render(); },
+  'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
+  'ev-skip'({ id }) { const e = findEv(id); e.skip = !e.skip; closeSheet(); save(); replan({ ask: false }); },
+  'ev-del'({ id }) { const d = getDay(curDay); d.events = d.events.filter(e => e.id !== id); closeSheet(); save(); replan({ ask: false }); },
+  'pick-opt'({ id, i }) { const b = findBlock(id), o = b.options[+i]; setLegPref(b.leg, { mode: o.mode, via: o.via || null }); },
+  'pick-mode'({ leg, m }) { m ? setLegPref(leg, { mode: m, via: null }) : setLegPref(leg, { mode: null, via: null, vehicles: [] }); },
+  veh({ leg, v }) {
+    const cur = legPref(getDay(curDay).legModes[leg]).vehicles || [];
+    setLegPref(leg, { vehicles: !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] });
+  },
+  'via-new'({ leg }) {
+    const a = $('#via-addr').value.trim(); if (!a) return toast('Type a station or address first');
+    const via = { name: a.split(',')[0], address: a };
+    if ($('#via-rem')?.checked && !S.settings.prSpots.some(p => U.norm(p.address) === U.norm(a))) S.settings.prSpots.push(via);
+    setLegPref(leg, { mode: 'pr', via });
+  },
+  place({ ctx, v }) {
+    const d = getDay(curDay);
+    let place;
+    if (v === 'home') place = { type: 'home' };
+    else if (v === 'same') place = { type: 'same' };
+    else if (v === 'online') place = { type: 'online' };
+    else if (v.startsWith('saved:')) place = { ...savedPlaces()[+v.slice(6)] };
+    else if (v === 'addr') {
+      const a = $(`#addr-${CSS.escape(ctx)}`)?.value.trim();
+      if (!a) return toast('Type an address first');
+      place = { type: 'addr', address: a, label: a };
+    }
+    const remember = $(`#rem-${CSS.escape(ctx)}`)?.checked;
+    let e;
+    if (ctx.startsWith('ev:')) e = findEv(ctx.slice(3));
+    else {
+      const q = d.plan.questions[+ctx.slice(1)];
+      e = findEv(q.ev);
+      if (q.kind !== 'where') { // a location string we couldn't resolve → remember the mapping for that text
+        if (v === 'ok') { S.verified[U.norm(locText(e))] = 1; S.verified[U.norm(locText(e)) + '#far'] = 1; }
+        else S.places[locKey(e)] = { ...place, saved: true, usedAt: Date.now() };
+        save(); return replan({ ask: false });
+      }
+    }
+    if (!e || !place) return;
+    if (remember) { S.places[titleKey(e)] = { ...place, saved: true, usedAt: Date.now() }; delete e.place; }
+    else e.place = { ...place, saved: true };
+    closeSheet(); save(); replan({ ask: false });
+  },
+  ans({ i, v }) {
+    const d = getDay(curDay), q = d.plan.questions[+i];
+    if (q.kind === 'overlap') {
+      if (v === 'a') findEv(q.b).skip = true;
+      else if (v === 'b') findEv(q.a).skip = true;
+      else d.okPairs.push(q.a + '|' + q.b);
+    } else if (q.kind === 'late') {
+      if (v === 'early') findEv(q.prev).leaveEarly = true;
+      else if (v === 'alt') d.legModes[q.ev] = { mode: q.alt.mode, via: q.alt.via };
+      else if (v === 'skip') findEv(q.ev).skip = true;
+      else d.okLate.push(q.ev);
+    }
+    save(); replan({ ask: false });
+  },
+  // tasks
+  addtask() {
+    const ta = $('#newtask') || $('#qtask'); if (!ta) return;
+    const n = addTasks(ta.value);
+    ta.value = ''; ta.style.height = '';
+    if (!n) return;
+    if (view === 'tasks') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
+    toast(n === 1 ? 'Task added' : `${n} tasks added`);
+  },
+  tdone({ id }) {
+    const t = findTask(id);
+    t.done = !t.done; t.done ? (t.doneAt = Date.now()) : delete t.doneAt;
+    touch(); render();
+  },
+  tprio({ id }) { const t = findTask(id); t.prio = !t.prio; touch(); sheetOpen ? openTaskEdit(t) : render(); },
+  tdur({ id }) { const t = findTask(id); openSheet(`<h3>${esc(t.title)}</h3><p class="lbl">How long will it take?</p>${durChips(id, t.remaining)}`); },
+  setdur({ id, m }) {
+    const t = findTask(id);
+    const v = m === 'custom' ? parseInt($('#cdur')?.value) : +m;
+    if (!v || v < 1) return toast('Enter minutes');
+    t.min = t.remaining = v; touch(); closeSheet(); render();
+  },
+  'edit-task'({ id }) { const t = findTask(id); if (t) openTaskEdit(t); },
+  tsave({ id }) { const t = findTask(id); const v = $('#ttitle').value.trim(); if (v) t.title = v; touch(); closeSheet(); render(); },
+  ttop({ id }) { const i = S.tasks.findIndex(t => t.id === id); S.tasks.unshift(...S.tasks.splice(i, 1)); touch(); closeSheet(); render(); },
+  tdel({ id }) { S.tasks = S.tasks.filter(t => t.id !== id); touch(); closeSheet(); render(); },
+  'clear-done'() { S.tasks = S.tasks.filter(t => !t.done); save(); render(); },
+  // events / import
+  'add-event'() { openAddEvent(); },
+  'ev-save'() {
+    const title = $('#evt').value.trim() || 'Event';
+    const start = U.at(curDay, $('#evs').value), end = Math.max(U.at(curDay, $('#eve').value), start + 5 * MIN);
+    getDay(curDay).events.push({ id: 'm' + U.uid(), title, start, end, location: $('#evl').value.trim(), allDay: false, source: 'manual' });
+    closeSheet(); save(); view = 'today'; replan({ ask: false });
+  },
+  async clip() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (doImport(text)) { view = 'today'; curDay = U.todayKey(); replan(); }
+    } catch { toast('Clipboard not available — allow paste when asked'); }
+  },
+  fab() {
+    openSheet(`<h3>Quick add</h3>
+      <textarea id="qtask" rows="2" placeholder="Task… e.g. “Call mum 15m” — or paste a list"></textarea>
+      <button class="primary" data-act="addtask">Add task & replan</button>
+      <button data-act="add-event">Add an event instead</button>`);
+    setTimeout(() => $('#qtask')?.focus(), 300);
+  },
+  copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
+  // settings
+  'pr-add'() { S.settings.prSpots.push({ name: '', address: '' }); touch(); render(); },
+  'pr-del'({ i }) { S.settings.prSpots.splice(+i, 1); touch(); render(); },
+  'place-del'({ k }) { delete S.places[k]; touch(); render(); },
+  async 'test-key'() {
+    if (!S.settings.apiKey) return toast('Paste a key first');
+    toast('Testing…');
+    try { const r = await testKey(); toast(r.error ? 'Key works, but route failed: ' + r.error : `Key works (Prague→Brno: ${U.dur((r.arrive - r.leave) / MIN)})`); }
+    catch (e) { toast('' + e.message); }
+  },
+  async export() {
+    saveNow();
+    const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
+    const name = `day-planner-backup-${U.todayKey()}.json`;
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch { /* cancelled */ } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  },
+  reset() {
+    if (!resetArmed) { resetArmed = true; render(); setTimeout(() => { resetArmed = false; if (view === 'settings') render(); }, 4000); return; }
+    localStorage.clear(); location.reload();
+  },
+  'toast-act'() { $('#toast').classList.remove('show'); toast.action?.(); },
+  'close-sheet'() { closeSheet(); },
+};
+
+// ───────────────────────── events ─────────────────────────
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
+  const fn = act[el.dataset.act];
+  if (fn) { e.stopPropagation(); fn({ ...el.dataset }, el); }
+});
+function onBind(e) {
+  const el = e.target; const path = el.dataset?.bind; if (!path) return;
+  let v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.type === 'number') v = el.value === '' ? 0 : +el.value;
+  setPath(path, v);
+  if (path.startsWith('settings.')) dirty = true;
+  save();
+}
+document.addEventListener('input', onBind);
+document.addEventListener('change', onBind);
+$('#sheet .backdrop').addEventListener('click', closeSheet);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (handleHash()) return;
+  if (curDay < U.todayKey()) { curDay = U.todayKey(); scrollNow = true; }
+  if (view === 'today' && !sheetOpen && !planning) render();
+});
+addEventListener('hashchange', handleHash);
+setInterval(() => {
+  if (view === 'today' && !sheetOpen && !planning && document.activeElement?.tagName !== 'INPUT') {
+    const y = scrollY; renderToday(); scrollTo(0, y);
+  }
+}, 60000);
+
+// ───────────────────────── start ─────────────────────────
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+render();
+if (!handleHash()) {
+  const d = getDay(curDay);
+  if (!d.plan && (d.events.length || S.tasks.some(t => !t.done)) && S.settings.onboarded) replan();
+}
