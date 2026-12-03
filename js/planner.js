@@ -111,6 +111,12 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     if (effortOf(t) === 'hard') hardEnds.push(at);
   };
   const hardEnds = [];
+  // a task waiting for another one goes right after it in the queue, and can only start once it's done
+  for (const t of [...queue]) {
+    if (!t.afterTask) continue;
+    const i = queue.indexOf(t), j = queue.findIndex(x => x.id === t.afterTask);
+    if (j > i) { queue.splice(i, 1); queue.splice(queue.findIndex(x => x.id === t.afterTask) + 1, 0, t); }
+  }
   const splitPlan = (t, gs) => {
     const chunks = [];
     let rem = t.remaining;
@@ -128,8 +134,14 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     return { chunks, rem };
   };
   for (const t of queue) {
+    let from = t.winStart ?? -Infinity;
+    if (t.afterTask) {
+      const pre = blocks.filter(b => b.taskId === t.afterTask);
+      if (!pre.length || unplaced.some(u => u.id === t.afterTask)) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterTask }); continue; }
+      from = Math.max(from, ...pre.map(b => b.end));
+    }
     const gs = splitByZones(gaps('task', t.id), zones)
-      .map(g => ({ ...g, start: Math.max(g.start, t.winStart ?? -Infinity), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried));
+      .map(g => ({ ...g, start: Math.max(g.start, from), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried));
     if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
     // two demanding tasks shouldn't follow each other closely: try to keep 45 min after the last one
     const rested = effortOf(t) !== 'hard' ? null : gs.map(g => {

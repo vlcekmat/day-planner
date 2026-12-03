@@ -289,3 +289,7 @@ button.tip { display: inline-grid !important; width: 20px !important; height: 20
 .times label.full { grid-column: 1 / -1; }
 .times.due2 { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 .task .meta { margin: 2px 0 0; }
+.bring { display: block; margin-top: 3px; font-weight: 600; color: var(--text); }
+.bring.top { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--travel-bg); border-left: 4px solid var(--travel); }
+.tedit select, .tedit #tbnote { width: 100%; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.cb-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }

@@ -170,6 +170,7 @@ export async function buildPlan(key, progress = () => {}) {
 
   // where will I be over the day? (for tasks that need a place or a thing)
   const pk = r => (home && r.key === home.key ? 'home' : r.key);
+  const isHome = p => !!(p && home && p.key === home.key);
   const pts = [{ t: planStart, place: originPlace }];
   const placeObj = new Map([['home', home], [originPlace, origin]].filter(([, v]) => v));
   const evPlace = {};
@@ -241,14 +242,25 @@ export async function buildPlan(key, progress = () => {}) {
     const per = t.perDay || (days ? Math.ceil(left / days / 5) * 5 : 60);
     return Math.min(left, Math.max(per, days ? Math.ceil(left / days / 5) * 5 : 0));
   };
+  // blocked: until you unblock it, until a date/time, or until another task is done
+  const prereqDone = dep => !dep || dep.done || (reserved[dep.id] || 0) >= dep.remaining; // finished on an earlier planned day
+  const blockedToday = t => {
+    const b = t.block; if (!b) return false;
+    if (b.kind === 'manual') return true;
+    if (b.kind === 'until') return !!b.until && b.until > key;
+    return false;
+  };
   const tasks = S.tasks
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 1)
+    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 1 && !blockedToday(t))
     .map((t, i) => {
       const w = taskWindow(t);
+      if (t.block?.kind === 'until' && t.block.until === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
+      const dep = t.block?.kind === 'task' ? S.tasks.find(x => x.id === t.block.task) : null;
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
       return { id: t.id, title: t.title, remaining: Math.max(1, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
+        afterTask: dep && !prereqDone(dep) ? dep.id : undefined,
         effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) };
     });
   // work/fun balance: if your list doesn't have enough fun for today, keep some evening time for yourself
@@ -262,12 +274,15 @@ export async function buildPlan(key, progress = () => {}) {
   // things (e.g. laptop): always available at home; away only if you take them
   const things = st.things || [];
   d.carry ||= {};
-  const carried = new Set(things.filter(th => d.carry[th.id] ?? th.usually).map(th => th.id));
+  // things you pack for an event come along that day anyway
+  const evNeeds = e => (S.eventRules?.[titleKey(e)]?.bring || []).filter(id => things.some(th => th.id === id && !th.fixed));
+  const packed = new Set(active.filter(e => e.end > planStart).flatMap(evNeeds));
+  const carried = new Set(things.filter(th => !th.fixed && (packed.has(th.id) || (d.carry[th.id] ?? th.usually))).map(th => th.id));
   const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs];
   const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
     .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
   if (awayFree >= 30 * MIN) for (const th of things) {
-    if (th.usually || th.id in d.carry) continue;
+    if (th.fixed || th.usually || th.id in d.carry || packed.has(th.id)) continue;
     if (tasks.some(t => t.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
   }
   for (const t of S.tasks) delete t.first;
@@ -287,6 +302,11 @@ export async function buildPlan(key, progress = () => {}) {
     if (t?.needs?.length) why.push(`needs ${t.needs.map(thingName).join(' and ')}`);
     if (t?.after || t?.before) why.push(t.after && t.before ? `only ${t.after}–${t.before}` : t.after ? `only after ${t.after}` : `only before ${t.before}`);
     u.reason = `${why.join(', ') || 'no time'}: no free time when that's possible today`;
+  }
+  for (const u of res.unplaced) {
+    if (!u.waitingFor) continue;
+    const dep = S.tasks.find(x => x.id === u.waitingFor);
+    u.reason = `waiting for “${dep?.title || 'another task'}” to be done`;
   }
   for (const u of res.unplaced) {
     const t = S.tasks.find(x => x.id === u.id);
@@ -356,7 +376,7 @@ export async function buildPlan(key, progress = () => {}) {
       const from = zone && placeObj.get(zone.place);
       if (!from || from.key === target.key) continue;
       // car parked somewhere (not home): get around by public transport and come back to it
-      const parked = from.key !== 'home';
+      const parked = !isHome(from);
       const goPref = userGo ? legPref(userGo) : {}, backPref = userBack ? legPref(userBack) : {};
       const carAt = parked && !userGo ? from : 'me';
       // leave so you arrive when the window opens, if it opens later
@@ -414,13 +434,29 @@ export async function buildPlan(key, progress = () => {}) {
     const ev = evBlocks.find(e => !e.skip && !e.move && e.start < b.end && e.end > b.start);
     if (ev) b.during = ev.title;
   }
+  // "Bring X": things a task away from home needs, noted on the trip out of home before it
+  const bringTop = new Set();
+  for (const b of [...res.blocks, ...evBlocks.filter(e => !e.skip && e.end > planStart)]) {
+    const t = b.taskId && S.tasks.find(x => x.id === b.taskId);
+    const ev = b.type === 'event' && active.find(e => e.id === b.ev);
+    const ids = ev ? evNeeds(ev) : t?.needs || [];
+    if (ev && ids.length) b.bring = ids.map(id => things.find(th => th.id === id).name);
+    const need = ids.map(id => things.find(th => th.id === id)).filter(th => th && !th.fixed);
+    if (!need.length) continue;
+    const place = b.errand ? 'away' : zones.find(z => z.start <= b.start && b.start < z.end)?.place;
+    if (!place || place === 'home') continue;
+    const out = legs.filter(l => isHome(l.from) && l.start <= b.start).sort((a, c) => c.start - a.start)[0];
+    const backHome = out && legs.some(l => isHome(l.to) && l.end > out.start && l.end <= b.start);
+    if (out && !backHome) { out.bring = [...new Set([...(out.bring || []), ...need.map(th => th.name)])]; }
+    else if (!out) need.forEach(th => bringTop.add(th.name));
+  }
   for (const [k, dd] of Object.entries(S.days)) if (k > key && dd.plan) dd.plan.stale = true;
   const blocks = [...history, ...evBlocks, ...legs, ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
     .sort((a, b) => a.start - b.start || (a.type === 'event' ? -1 : 1));
 
   return {
     blocks, planStart, dayEnd, questions, warnings: [...new Set([...warnings, ...res.warnings])],
-    unplaced: res.unplaced, allDay: d.events.filter(e => e.allDay).map(e => e.title),
+    unplaced: res.unplaced, bring: [...bringTop], allDay: d.events.filter(e => e.allDay).map(e => e.title),
     createdAt: now, origin: origin?.label || null, zones,
   };
 }

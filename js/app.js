@@ -186,6 +186,7 @@ function renderToday() {
     main.innerHTML = h; return;
   }
 
+  if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
   if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
   p.questions.forEach((q, i) => { h += questionCard(q, i, d); });
   for (const w of p.warnings) h += `<div class="warn">${esc(w)}</div>`;
@@ -204,7 +205,7 @@ function renderToday() {
   h += '</div>';
 
   if (p.unplaced?.length) {
-    h += `<div class="card-box"><b>Didn't fit today</b> ${tip('These stay on your list and come back tomorrow.')}
+    h += `<div class="card-box"><div class="cb-head"><b>Didn't fit today</b>${tip('These stay on your list and come back tomorrow.')}</div>
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
   h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}${dirty ? ' · <b>changes pending — tap Replan</b>' : ''}</p>`;
@@ -226,9 +227,10 @@ function blockRow(b, now) {
     icon = '';
     sub = (findEv(b.ev)?.edit ? '<b>Edited</b> · ' : '') + (b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '');
     if (b.how && !b.skip) sub += `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>`;
+    if (b.bring?.length && !b.skip) sub += `<span class="bring">Bring ${esc(listJoin(b.bring))}</span>`;
   } else if (b.type === 'travel') {
     icon = modeIcon(b.mode);
-    sub = `${esc(b.summary || MODE_LABEL[b.mode] || '')}${b.warn ? `<br><b class="bad">${esc(b.warn)}</b>` : ''}`;
+    sub = `${esc(b.summary || MODE_LABEL[b.mode] || '')}${b.bring?.length ? `<span class="bring">Bring ${esc(listJoin(b.bring))}</span>` : ''}${b.warn ? `<br><b class="bad">${esc(b.warn)}</b>` : ''}`;
   } else if (b.type === 'fun') {
     sub = `${U.dur(len)} · something fun or relaxing`;
   } else if (b.type === 'meal') {
@@ -361,6 +363,9 @@ function openBlock(b) {
       <p class="lbl">Change location</p>${placePicker('ev:' + e.id, { prefill: locText(e), ev: e })}
       ${titleOptions(e).length ? `<p class="lbl">Possible places for “${esc(e.title)}”${titleOptions(e).length > 1 ? ' (I ask each day)' : ''}</p>
         ${titleOptions(e).map((o, i) => `<div class="place"><span>${esc(placeLabel(o))}</span><button class="mini danger" data-act="opt-del" data-id="${e.id}" data-i="${i}">✕</button></div>`).join('')}` : ''}
+      <p class="lbl">Bring to “${esc(e.title)}” ${tip('Remembered for every event with this name. The plan reminds you on the way there.')}</p>
+      <div class="chips">${(S.settings.things || []).filter(th => !th.fixed).map(th => `<button class="${evBring(e).includes(th.id) ? 'on' : ''}" data-act="ev-bring" data-id="${e.id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
+      <div class="addr"><input type="text" id="evthing" placeholder="Something else, e.g. Gym bag"><button data-act="ev-bring-new" data-id="${e.id}">Add</button></div>
       <p class="lbl">During “${esc(e.title)}” I can also</p>
       <div class="chips"><button class="${eventRule(e).meals ? 'on' : ''}" data-act="ev-rule" data-id="${e.id}" data-r="meals">Eat meals</button><button class="${eventRule(e).tasks ? 'on' : ''}" data-act="ev-rule" data-id="${e.id}" data-r="tasks">Do tasks</button></div>
       <button data-act="ev-skip" data-id="${e.id}">${e.skip ? 'I\'m going after all' : 'Skip this event'}</button>
@@ -546,6 +551,22 @@ function parseDay(w) {
   }
   return null;
 }
+/** Is the task blocked right now? (until unblocked, until a date/time, until another task is done) */
+function blockedNow(t) {
+  const b = t.block; if (!b) return false;
+  if (b.kind === 'manual') return true;
+  if (b.kind === 'until') return !!b.until && U.at(b.until, b.untilTime || '00:00') > Date.now();
+  if (b.kind === 'task') { const d = findTask(b.task); return !!d && !d.done; }
+  return false;
+}
+function blockText(t) {
+  const b = t.block; if (!b) return '';
+  if (b.kind === 'manual') return b.note ? 'waiting: ' + b.note : 'blocked';
+  if (b.kind === 'until') return 'blocked until ' + (b.until ? U.dayLabel(b.until) : '?') + (b.untilTime ? ' ' + b.untilTime : '');
+  if (b.kind === 'task') return 'after “' + (findTask(b.task)?.title || '?') + '”';
+  return '';
+}
+const listJoin = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
 function renderTasks() {
@@ -554,8 +575,9 @@ function renderTasks() {
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
   const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'due' ? dueSoon(t) : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
   const open = S.tasks.filter(t => !t.done);
-  const active = open.filter(t => !isLater(t));
-  const shown = active.filter(pass), later = open.filter(t => isLater(t) && pass(t));
+  const active = open.filter(t => !isLater(t) && !blockedNow(t));
+  const shown = active.filter(pass), later = open.filter(t => isLater(t) && !blockedNow(t) && pass(t));
+  const blocked = open.filter(t => blockedNow(t) && pass(t));
   const done = S.tasks.filter(t => t.done);
   const total = active.reduce((a, t) => a + t.remaining, 0);
   const order = new Map(S.tasks.map((t, i) => [t.id, i]));
@@ -565,7 +587,7 @@ function renderTasks() {
   const row = t => {
     const c = catOf(t), pr = priOf(t);
     const eff = isFun(t) ? '' : effortOf({ ...t, remaining: dailyMin(t) * MIN });
-    const meta = [U.dur(t.remaining), ...(perDayText(t) ? [perDayText(t)] : []), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
+    const meta = [...(t.block && !t.done && blockedNow(t) ? [blockText(t)] : []), U.dur(t.remaining), ...(perDayText(t) ? [perDayText(t)] : []), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
@@ -593,6 +615,7 @@ function renderTasks() {
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
     ${body}
     ${later.length ? section('Later', later) : ''}
+    ${blocked.length ? section('Blocked', blocked) : ''}
     ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
     ${dirty ? `<div class="sticky"><button class="primary" data-act="plan-now">Update ${U.dayLabel(curDay).toLowerCase()}'s plan</button></div>` : ''}`;
   const ta = $('#newtask');
@@ -618,6 +641,9 @@ function syncTaskChips(t) {
   document.querySelectorAll('[data-act="twin"]').forEach(b => b.classList.toggle('on', (t.after || '') === b.dataset.a && (t.before || '') === b.dataset.b));
   document.querySelectorAll('[data-act="tdue"]').forEach(b => { if (b.dataset.v) b.classList.toggle('on', t.due === b.dataset.v); });
 }
+const evBring = e => S.eventRules?.[titleKey(e)]?.bring || [];
+/** Redraw the open sheet in place, keeping the scroll position. */
+function refreshSheet(draw) { const panel = $('#sheet .panel'), y = panel.scrollTop; draw(); panel.scrollTop = y; }
 function setPri(t, v) { delete t.low; t.prio = v === 'high'; if (v === 'low') t.low = true; if (!t.prio) delete t.prio; }
 function setWin(t, a, b) { if (a) t.after = a; else delete t.after; if (b) t.before = b; else delete t.before; }
 
@@ -659,6 +685,13 @@ function openTaskEdit(t) {
     <section><p class="lbl">Several days ${tip('Work on it a bit each day instead of all at once. With a deadline, Auto splits the time evenly until then; without one, 1h a day.')}</p>
     <div class="chips"><button class="${!t.spread ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="">One go</button>${[['auto', 'Auto'], [30, '30 min/day'], [60, '1h/day'], [120, '2h/day']].map(([v, l]) =>
       `<button class="${t.spread && String(t.perDay || 'auto') === String(v) ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></section>
+
+    <section><p class="lbl">Blocked ${tip("A blocked task isn't planned until it's unblocked: by you, at a date and time, or once another task is done (then it can follow right after it).")}</p>
+    <div class="chips">${[['', 'No'], ['manual', 'Until I unblock'], ['until', 'Until a date'], ['task', 'Until a task is done']].map(([v, l]) =>
+      `<button class="${(t.block?.kind || '') === v ? 'on' : ''}" data-act="tblock" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${t.block?.kind === 'manual' ? `<input type="text" id="tbnote" data-id="${id}" value="${esc(t.block.note || '')}" placeholder="Waiting for… (optional)">` : ''}
+    ${t.block?.kind === 'until' ? `<div class="times due2"><label>Date<input type="date" id="tbuntil" data-id="${id}" value="${t.block.until || ''}"></label><label>Time<input type="time" id="tbtime" data-id="${id}" value="${t.block.untilTime || ''}"></label></div>` : ''}
+    ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>
 
     <section><p class="lbl">When ${tip('Not before / Done by limit the time of day, e.g. opening hours. Only on: a single day.')}</p>
     <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
@@ -740,8 +773,8 @@ function renderSettings() {
     <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
   </section>
 
-  <section><h4>Things you take with you ${tip('Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them; away from home only if you take them, and the planner asks when it matters.')}</h4>
-    ${(st.things || []).map((th, i) => `<div class="thing"><input type="text" ${bind(`settings.things.${i}.name`, th.name)} placeholder="e.g. Laptop"><label class="tog small">Usually with me<input type="checkbox" data-bind="settings.things.${i}.usually" ${th.usually ? 'checked' : ''}></label><button class="mini danger" data-act="thing-del" data-i="${i}">✕</button></div>`).join('')}
+  <section><h4>Things you take with you ${tip('Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them. Away from home only if you can and do take them; the planner asks when it matters and reminds you what to bring.')}</h4>
+    ${(st.things || []).map((th, i) => `<div class="thing"><input type="text" ${bind(`settings.things.${i}.name`, th.name)} placeholder="e.g. Laptop"><label class="tog small">Can take it with me<input type="checkbox" data-act="thing-portable" data-i="${i}" ${th.fixed ? '' : 'checked'}></label>${th.fixed ? '' : `<label class="tog small">Usually with me<input type="checkbox" data-bind="settings.things.${i}.usually" ${th.usually ? 'checked' : ''}></label>`}<button class="mini danger" data-act="thing-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="thing-add">+ Add thing</button>
   </section>
 
@@ -823,6 +856,20 @@ const act = {
   unsnooze({ id }) { const t = findTask(id); delete t.notBefore; touch(); if (editing()) return refreshTaskEdit(t); closeSheet(); render(); },
   'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
   'opt-del'({ id, i }) { const e = findEv(id); removeTitleOption(e, +i); save(); openBlock(findBlock('ev-' + id)); dirty = true; },
+  'ev-bring'({ id, th }) {
+    const e = findEv(id), r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), l = r.bring || [];
+    r.bring = l.includes(th) ? l.filter(x => x !== th) : [...l, th];
+    if (!r.bring.length) delete r.bring;
+    dirty = true; save(); refreshSheet(() => openBlock(findBlock('ev-' + id)));
+  },
+  'ev-bring-new'({ id }) {
+    const name = $('#evthing').value.trim(); if (!name) return;
+    const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
+    const r = ((S.eventRules ||= {})[titleKey(findEv(id))] ||= {});
+    if (!(r.bring ||= []).includes(tid)) r.bring.push(tid);
+    dirty = true; save(); refreshSheet(() => openBlock(findBlock('ev-' + id)));
+  },
   'ev-rule'({ id, r }) {
     const e = findEv(id), rules = ((S.eventRules ||= {})[titleKey(e)] ||= {});
     const on = !eventRule(e)[r];
@@ -949,6 +996,12 @@ const act = {
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  tblock({ id, v }) {
+    const t = findTask(id);
+    if (!v) delete t.block;
+    else t.block = { kind: v, ...(v === 'until' ? { until: U.addDays(U.todayKey(), 1) } : {}) };
+    touch(); refreshTaskEdit(t);
+  },
   tdue({ id, v }) { const t = findTask(id); if (v) t.due = v; else { delete t.due; delete t.dueTime; } touch(); refreshTaskEdit(t); },
   tspread({ id, v }) {
     const t = findTask(id);
@@ -1050,6 +1103,11 @@ const act = {
     if (!t.needs.length) delete t.needs;
     touch(); refreshTaskEdit(t);
   },
+  'thing-portable'({ i }, el) {
+    const th = S.settings.things[+i];
+    if (el.checked) delete th.fixed; else { th.fixed = true; th.usually = false; }
+    dirty = true; save(); render();
+  },
   'tneed-new'({ id }) {
     const name = $('#newthing').value.trim(); if (!name) return;
     const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
@@ -1117,6 +1175,13 @@ function onBind(e) {
     else setWin(t, el.id === 'tafter' ? el.value : t.after, el.id === 'tbefore' ? el.value : t.before);
     // iOS fires change while the wheel picker is still open: don't redraw (that closes it), just update the chips
     touch(); syncTaskChips(t); return;
+  }
+  if (['tbnote', 'tbuntil', 'tbtime', 'tbtask'].includes(el.id)) {
+    if (el.id !== 'tbnote' && e.type !== 'change') return;
+    const t = findTask(el.dataset.id); if (!t?.block) return;
+    const k = { tbnote: 'note', tbuntil: 'until', tbtime: 'untilTime', tbtask: 'task' }[el.id];
+    if (el.value) t.block[k] = el.value; else delete t.block[k];
+    touch(); return;
   }
   if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
   const path = el.dataset?.bind; if (!path) return;
