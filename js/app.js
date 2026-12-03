@@ -238,7 +238,10 @@ function blockRow(b, now) {
   }
   const chk = (b.type === 'task' || b.type === 'meal')
     ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
-  return `<div class="row ${b.type}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}" data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
+  // tasks take their category's colour
+  const c = b.type === 'task' ? catOf(findTask(b.taskId) || {}) : null;
+  const tint = c ? ` style="--task:${c.color};--task-bg:color-mix(in srgb, ${c.color} 16%, var(--panel));--fun:${c.color};--fun-bg:color-mix(in srgb, ${c.color} 16%, var(--panel))"` : '';
+  return `<div class="row ${b.type}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}"${tint} data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
     <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
     <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div>${chk}</div>`;
 }
@@ -476,17 +479,22 @@ function addTasks(text) {
   return n;
 }
 
-const CAT_COLORS = ['#3b82f6', '#18a46b', '#f08c2e', '#8b5cf6', '#e0384b', '#0ea5a4', '#d946ef', '#a3a3a3'];
+const CAT_COLORS = ['#3b82f6', '#0ea5a4', '#f08c2e', '#eab308', '#d946ef', '#ec4899', '#84cc16', '#a3a3a3'];
 function cats() {
   S.categories ||= [
-    { id: 'work', name: 'Work', color: '#3b82f6' }, { id: 'home', name: 'Home', color: '#18a46b' },
-    { id: 'errands', name: 'Errands', color: '#f08c2e' }, { id: 'personal', name: 'Personal', color: '#8b5cf6' },
+    { id: 'work', name: 'Work', color: '#3b82f6' }, { id: 'home', name: 'Home', color: '#0ea5a4' },
+    { id: 'errands', name: 'Errands', color: '#f08c2e' }, { id: 'personal', name: 'Personal', color: '#eab308' },
   ];
+  // earlier defaults clashed with meals (green) and uncategorised tasks (purple)
+  for (const c of S.categories) {
+    if (c.id === 'home' && c.color === '#18a46b') c.color = '#0ea5a4';
+    if (c.id === 'personal' && c.color === '#8b5cf6') c.color = '#eab308';
+  }
   if (!S.funCat) { S.funCat = true; if (!S.categories.some(c => c.fun)) S.categories.push({ id: 'fun', name: 'Fun', color: '#d946ef', fun: true }); }
   return S.categories;
 }
 const catOf = t => cats().find(c => c.id === t.cat);
-const isFun = t => !!(t.fun || catOf(t)?.fun);
+const isFun = t => !!(t.fun || t.cat === 'fun' || catOf(t)?.fun);
 const EFF = { light: 'Light', normal: 'Normal', hard: 'Hard' };
 const priOf = t => t.prio ? 'high' : t.low ? 'low' : 'normal';
 const PRI = { high: 'High', normal: 'Normal', low: 'Low' };
@@ -500,6 +508,7 @@ function windowText(t) {
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
 function renderTasks() {
+  cats();
   const today = U.todayKey(), tv = taskView();
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
   const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;

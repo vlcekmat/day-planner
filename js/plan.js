@@ -229,7 +229,7 @@ export async function buildPlan(key, progress = () => {}) {
   const tasks = S.tasks
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
     .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : t.low ? -1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [], ...taskWindow(t),
-      effort: t.effort, fun: !!(t.fun || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) }));
+      effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) }));
   // work/fun balance: if your list doesn't have enough fun for today, keep some evening time for yourself
   const funTarget = (+st.funMin || 0) * MIN;
   const funListed = tasks.filter(t => t.fun).reduce((a, t) => a + t.remaining, 0);
