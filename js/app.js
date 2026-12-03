@@ -10,6 +10,7 @@ import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 import { setPath, addMeal, deleteMeal } from './settings.js';
+import { deadlineRisks, weekDays } from './week.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
@@ -179,25 +180,6 @@ let replanAgain = false, aheadP = null, stopAhead = false, aheadAgain = false;
  * Deadlines are a must: how much of each task with a deadline is planned before it (across the planned days)?
  * Returns the ones that won't make it, or are already late.
  */
-function deadlineRisks() {
-  const today = U.todayKey(), now = Date.now(), out = [];
-  for (const t of S.tasks) {
-    if (t.done || t.habit || !t.due) continue;
-    const dueAt = U.at(t.due, t.dueTime || S.settings.dayEnd);
-    if (dueAt <= now) { out.push({ t, late: true, missing: t.remaining }); continue; }
-    let planned = 0, known = true;
-    for (let k = today; k <= t.due; k = U.addDays(k, 1)) {
-      const p = S.days[k]?.plan;
-      // only judge from plans made after the task last changed; older ones never had a chance to fit it
-      if (!p || p.stale || (S.tasksAt && p.createdAt < S.tasksAt)) { known = false; break; }
-      for (const b of p.blocks) if (b.type === 'task' && b.taskId === t.id && !b.done && b.end > now && b.end <= dueAt) planned += (b.end - b.start) / MIN;
-    }
-    if (!known) continue; // not all days up to the deadline are planned yet
-    const missing = Math.round(t.remaining - planned);
-    if (missing >= 1) out.push({ t, missing });
-  }
-  return out;
-}
 /** Give tasks that would miss their deadline top priority, then replan the days before it (once). */
 function rushRisky() {
   let changed = false;
@@ -401,33 +383,25 @@ function renderWeek() {
   const dt = (k, o) => new Date(U.at(k, '12:00')).toLocaleDateString(U.LOC, o);
   const wname = (k, i) => i < 2 ? U.dayLabel(k) : dt(k, { weekday: 'long' }).replace(/^./, c => c.toUpperCase());
   const short = k => dt(k, { day: 'numeric', month: 'short' });
-  const H0 = 6, H1 = 24, pct = (k, t) => Math.max(0, Math.min(100, ((t - U.at(k, '00:00')) / 3600e3 - H0) / (H1 - H0) * 100));
   let h = `<header class="top"><button class="nav" data-act="week-toggle" aria-label="Back to the day">‹</button>
     <div class="ttl"><b>Week</b><small>${esc(short(today))} – ${esc(short(U.addDays(today, n - 1)))}</small></div>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button></header>`;
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>${risks.map(({ t }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${esc(dueText(t))}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}</div>`;
   h += '<div class="week">';
-  for (let i = 0; i < n; i++) {
-    const k = U.addDays(today, i), d = S.days[k], p = d?.plan;
-    const evs = (d?.events || []).filter(e => !e.allDay && e.kind !== 'move' && !e.skip);
-    if (!p) {
+  for (const w of weekDays(risks)) {
+    const k = w.k, i = w.i;
+    if (!w.planned) {
       h += `<div class="wday none" data-act="week-day" data-k="${k}"><div class="wh"><b>${esc(wname(k, i))}</b><small>${esc(short(k))}</small></div>
-        <div class="ws">Not planned yet · ${evs.length} event${evs.length === 1 ? '' : 's'}</div></div>`;
+        <div class="ws">Not planned yet · ${w.events} event${w.events === 1 ? '' : 's'}</div></div>`;
       continue;
     }
-    const sum = type => p.blocks.filter(b => b.type === type && !b.skip).reduce((a, b) => a + (b.end - b.start) / MIN, 0);
-    let s0 = U.at(k, st.dayStart), e0 = U.at(k, st.dayEnd); if (e0 <= s0) e0 += 864e5;
-    const free = freeGaps(s0, e0, p.blocks.filter(b => !b.skip && b.type !== 'break')).filter(g => g.end - g.start >= 10 * MIN).reduce((a, g) => a + (g.end - g.start) / MIN, 0);
-    const bars = p.blocks.filter(b => !b.skip && ['event', 'travel', 'task', 'meal', 'fun', 'ready'].includes(b.type))
-      .map(b => `<i class="${b.type}${b.fun ? ' fun' : ''}" style="left:${pct(k, b.start)}%;width:${Math.max(0.6, pct(k, b.end) - pct(k, b.start))}%"></i>`).join('');
-    const due = risks.filter(r => r.t.due === k).length, un = (p.unplaced || []).length;
-    const tasks = p.blocks.filter(b => b.type === 'task').map(b => b.title).filter((x, j, a) => a.indexOf(x) === j);
+    const bars = w.bars.map(b => `<i class="${b.type}${b.fun ? ' fun' : ''}" style="left:${b.l}%;width:${b.w}%"></i>`).join('');
     h += `<div class="wday${k === curDay ? ' cur' : ''}" data-act="week-day" data-k="${k}">
-      <div class="wh"><b>${esc(wname(k, i))}</b><small>${esc(short(k))}</small>${p.stale ? '<em>needs replan</em>' : ''}</div>
+      <div class="wh"><b>${esc(wname(k, i))}</b><small>${esc(short(k))}</small>${w.stale ? '<em>needs replan</em>' : ''}</div>
       <div class="wbar">${bars}</div>
-      <div class="ws">${evs.length} event${evs.length === 1 ? '' : 's'} · tasks ${U.dur(sum('task'))} · free ${U.dur(free)}${un ? ` · <b class="bad">${un} didn't fit</b>` : ''}${due ? ` · <b class="bad">deadline</b>` : ''}</div>
-      ${tasks.length ? `<div class="wt">${tasks.slice(0, 4).map(esc).join(', ')}${tasks.length > 4 ? ` +${tasks.length - 4}` : ''}</div>` : ''}</div>`;
+      <div class="ws">${w.events} event${w.events === 1 ? '' : 's'} · tasks ${U.dur(w.taskMin)} · free ${U.dur(w.freeMin)}${w.unplaced ? ` · <b class="bad">${w.unplaced} didn't fit</b>` : ''}${w.deadline ? ` · <b class="bad">deadline</b>` : ''}</div>
+      ${w.tasks.length ? `<div class="wt">${w.tasks.slice(0, 4).map(esc).join(', ')}${w.tasks.length > 4 ? ` +${w.tasks.length - 4}` : ''}</div>` : ''}</div>`;
   }
   h += `<div class="wscale"><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>`;
   main.innerHTML = h;
