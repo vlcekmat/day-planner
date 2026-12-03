@@ -612,6 +612,10 @@ function parseDur(txt) {
   if ((m = x.match(/^(\d+)\s*(?:m|min)?$/))) return +m[1];
   return 0;
 }
+function syncTaskChips(t) {
+  document.querySelectorAll('[data-act="twin"]').forEach(b => b.classList.toggle('on', (t.after || '') === b.dataset.a && (t.before || '') === b.dataset.b));
+  document.querySelectorAll('[data-act="tdue"]').forEach(b => { if (b.dataset.v) b.classList.toggle('on', t.due === b.dataset.v); });
+}
 function setPri(t, v) { delete t.low; t.prio = v === 'high'; if (v === 'low') t.low = true; if (!t.prio) delete t.prio; }
 function setWin(t, a, b) { if (a) t.after = a; else delete t.after; if (b) t.before = b; else delete t.before; }
 
@@ -1106,12 +1110,11 @@ function onBind(e) {
     if (el.id === 'tdue' || el.id === 'tduetime') {
       const k = el.id === 'tdue' ? 'due' : 'dueTime';
       if (el.value) t[k] = el.value; else delete t[k];
-      if (t.dueTime && !t.due) t.due = U.todayKey();
-      touch(); refreshTaskEdit(t); return;
-    }
-    if (el.id === 'tday') { if (el.value) t.onDay = el.value; else delete t.onDay; }
+      if (t.dueTime && !t.due) { t.due = U.todayKey(); const di = $('#tdue'); if (di) di.value = t.due; }
+    } else if (el.id === 'tday') { if (el.value) t.onDay = el.value; else delete t.onDay; }
     else setWin(t, el.id === 'tafter' ? el.value : t.after, el.id === 'tbefore' ? el.value : t.before);
-    touch(); refreshTaskEdit(t); return;
+    // iOS fires change while the wheel picker is still open: don't redraw (that closes it), just update the chips
+    touch(); syncTaskChips(t); return;
   }
   if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
   const path = el.dataset?.bind; if (!path) return;
