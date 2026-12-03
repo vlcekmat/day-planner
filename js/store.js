@@ -3,7 +3,7 @@ const KEY = 'dayplanner.v1';
 export const defaults = () => ({
   settings: {
     home: '', useGps: true, hasCar: true, apiKey: '', mode: 'best', buffer: 5,
-    dayStart: '07:00', dayEnd: '22:00', breakMin: 5, split: true, returnHome: true,
+    dayStart: '07:00', dayEnd: '22:00', breakMin: 5, focusMin: 30, pauseMin: 5, funMin: 60, funFrom: '17:00', split: true, returnHome: true,
     defaultTaskMin: 30, relay: '', icalFeeds: [],
     things: [{ id: 'laptop', name: 'Laptop', usually: false }], parkBuffer: 5, prSpots: [],
     meals: {

@@ -38,7 +38,30 @@ export const canDoAt = (t, place, carried = new Set()) => place === undefined ||
   (!t.where || t.where === 'any' || t.where === place) &&
   (t.needs || []).every(n => place === 'home' || carried.has(n)));
 
-export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set() }) {
+/** Light / normal / hard: set on the task, or guessed from its length. Fun things count as light. */
+export const effortOf = t => t.fun ? 'light' : t.effort || (t.remaining >= 90 * MIN ? 'hard' : t.remaining <= 15 * MIN ? 'light' : 'normal');
+
+/**
+ * Keep demanding tasks apart: after a hard one, pull the next lighter task (same priority, within the
+ * next few) forward. Order otherwise stays priority first, then your order.
+ */
+export function balance(queue) {
+  const pool = [...queue], out = [];
+  let prevHard = false;
+  while (pool.length) {
+    let i = 0;
+    if (prevHard) {
+      const j = pool.findIndex((x, k) => k < 4 && x.prio === pool[0].prio && !!x.first === !!pool[0].first && effortOf(x) !== 'hard');
+      if (j > 0) i = j;
+    }
+    const [x] = pool.splice(i, 1);
+    out.push(x); prevHard = effortOf(x) === 'hard';
+  }
+  return out;
+}
+
+export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set(),
+  focusMin = 30, pauseMin = 5, recoverMin = 15 }) {
   const occupied = busy.map(b => ({ start: b.start, end: b.end, mealsOk: !!b.mealsOk, tasksOk: !!b.tasksOk, okTasks: b.okTasks || [] }));
   const blocks = [], warnings = [], unplaced = [];
   const gaps = (kind = 'task', id) => freeGaps(planStart, dayEnd, occupied.filter(b => !(kind === 'meal' ? b.mealsOk : b.tasksOk || b.okTasks?.includes(id))))
@@ -63,22 +86,42 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   }
 
   // 2) tasks: priority order, earliest gap that fits whole, else split across gaps
-  const queue = [...tasks].sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0) || b.prio - a.prio || a.order - b.order);
-  const brk = breakMin * MIN;
-  const place = (t, start, len, part) => {
-    const b = { type: 'task', taskId: t.id, title: t.title, start, end: start + len, part };
-    blocks.push(b); occupied.push({ start, end: start + len + brk });
+  // tasks with a "done by" time go first among equals, so they aren't squeezed out
+  const by = t => Number.isFinite(t.winEnd) ? t.winEnd : 9e15;
+  const queue = balance([...tasks].sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0) || b.prio - a.prio || by(a) - by(b) || a.order - b.order));
+  const brk = breakMin * MIN, focus = Math.max(10, focusMin) * MIN, pause = Math.max(0, pauseMin) * MIN;
+  // long tasks get short breaks inside: work time -> time on the clock, and back
+  const pieces = (t, work) => t.fun || !pause || work <= focus ? 1 : Math.ceil(work / focus);
+  const wall = (t, work) => work + (pieces(t, work) - 1) * pause;
+  const workIn = (t, span) => { let w = Math.floor(span / (5 * MIN)) * 5 * MIN; while (w > 0 && wall(t, w) > span) w -= 5 * MIN; return w; };
+  const partNo = {};
+  const place = (t, start, work, part) => {
+    const n = pieces(t, work);
+    let at = start, left = work;
+    for (let i = 0; i < n; i++) {
+      const len = i === n - 1 ? left : Math.round(work / n / (5 * MIN)) * 5 * MIN;
+      const p = n > 1 || part ? (partNo[t.id] = (partNo[t.id] || 0) + 1) : undefined;
+      blocks.push({ type: 'task', taskId: t.id, title: t.title, start: at, end: at + len, part: p, ...(t.fun ? { fun: true } : {}) });
+      at += len; left -= len;
+      if (i < n - 1) { blocks.push({ type: 'break', title: 'Break', start: at, end: at + pause, inTask: t.id }); at += pause; }
+    }
+    // a longer breather after something demanding
+    const after = effortOf(t) === 'hard' ? Math.max(brk, recoverMin * MIN) : brk;
+    occupied.push({ start, end: at + after });
+    if (effortOf(t) === 'hard') hardEnds.push(at);
   };
+  const hardEnds = [];
   const splitPlan = (t, gs) => {
     const chunks = [];
     let rem = t.remaining;
     for (const g of gs) {
       if (rem <= 0) break;
-      const len = Math.min(rem, g.end - g.start);
+      const len = Math.min(rem, workIn(t, g.end - g.start));
       if (len < minChunk * MIN) continue;
       // avoid leaving a tiny tail
       const take = rem - len > 0 && rem - len < minChunk * MIN ? len - (minChunk * MIN - (rem - len)) : len;
       if (take < minChunk * MIN) continue;
+      if (wall(t, take) > g.end - g.start) continue;
       chunks.push([g.start, take]);
       rem -= take;
     }
@@ -88,7 +131,12 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     const gs = splitByZones(gaps('task', t.id), zones)
       .map(g => ({ ...g, start: Math.max(g.start, t.winStart ?? -Infinity), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried));
     if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
-    const whole = gs.find(g => g.end - g.start >= t.remaining);
+    // two demanding tasks shouldn't follow each other closely: try to keep 45 min after the last one
+    const rested = effortOf(t) !== 'hard' ? null : gs.map(g => {
+      const e = hardEnds.filter(x => x <= g.start + 45 * MIN && x + 45 * MIN > g.start).sort((a, b) => b - a)[0];
+      return e ? { ...g, start: up5(e + 45 * MIN) } : g;
+    }).find(g => g.end - g.start >= wall(t, t.remaining));
+    const whole = rested || gs.find(g => g.end - g.start >= wall(t, t.remaining));
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap
     const preferSplit = split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3;

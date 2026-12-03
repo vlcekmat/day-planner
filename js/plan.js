@@ -228,7 +228,15 @@ export async function buildPlan(key, progress = () => {}) {
   const taskWindow = t => ({ winStart: t.after ? U.at(key, t.after) : -Infinity, winEnd: t.before ? U.at(key, t.before) : Infinity });
   const tasks = S.tasks
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
-    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : t.low ? -1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [], ...taskWindow(t) }));
+    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : t.low ? -1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [], ...taskWindow(t),
+      effort: t.effort, fun: !!(t.fun || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) }));
+  // work/fun balance: if your list doesn't have enough fun for today, keep some evening time for yourself
+  const funTarget = (+st.funMin || 0) * MIN;
+  const funListed = tasks.filter(t => t.fun).reduce((a, t) => a + t.remaining, 0);
+  if (funTarget && !d.noFun && funListed < funTarget) {
+    tasks.push({ id: '__fun', title: 'Time for yourself', remaining: Math.max(15 * MIN, funTarget - funListed), prio: 0.5, order: 1e6,
+      first: false, splittable: false, where: 'any', needs: [], fun: true, winStart: U.at(key, st.funFrom || '17:00'), winEnd: Infinity });
+  }
 
   // things (e.g. laptop): always available at home; away only if you take them
   const things = st.things || [];
@@ -244,7 +252,10 @@ export async function buildPlan(key, progress = () => {}) {
   for (const t of S.tasks) delete t.first;
 
   progress('Fitting tasks…');
-  const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried });
+  const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried,
+    focusMin: +st.focusMin || 30, pauseMin: st.pauseMin === undefined ? 5 : +st.pauseMin, recoverMin: 15 });
+  for (const b of res.blocks) if (b.taskId === '__fun') { b.type = 'fun'; delete b.taskId; }
+  res.unplaced = res.unplaced.filter(u => u.id !== '__fun');
   const thingName = id => things.find(th => th.id === id)?.name || id;
   for (const u of res.unplaced) {
     if (!u.nowhere) continue;

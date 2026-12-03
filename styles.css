@@ -266,3 +266,12 @@ main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-sh
 .tasks li.task { min-height: 0; padding: 9px 10px 9px 14px; }
 .tfoot { bottom: calc(-20px - var(--safe-b)); margin-bottom: calc(-20px - var(--safe-b)); padding-bottom: calc(14px + var(--safe-b)); }
 .chips button.ghost { border-style: dashed; color: var(--muted); background: none; }
+
+/* breaks and fun */
+.row.break { min-height: 0; margin: -2px 0; }
+.row.break .tm b { font-weight: 400; color: var(--muted); font-size: 12px; }
+.row.break .brk { flex: 1; padding: 2px 12px; font-size: 12px; color: var(--muted); border-left: 2px dotted var(--line); margin-left: 6px; }
+:root { --fun: #d946ef; --fun-bg: #fbe8fd; }
+@media (prefers-color-scheme: dark) { :root { --fun-bg: #3a1840; } }
+.row.fun .card, .row.task.fun .card { background: var(--fun-bg); border-color: var(--fun); }
+.row.break .tm { padding-top: 2px; }

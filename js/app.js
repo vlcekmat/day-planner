@@ -1,6 +1,7 @@
 import { S, save, saveNow, getDay, replaceAll } from './store.js';
 import * as U from './util.js';
 import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
+import { effortOf } from './planner.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleOption, removeTitleOption, placeLabel, eventRule } from './plan.js';
@@ -214,6 +215,7 @@ function renderToday() {
 function blockRow(b, now) {
   const cur = now >= b.start && now < b.end, past = b.end <= now;
   const len = (b.end - b.start) / MIN;
+  if (b.type === 'break') return `<div class="row break${past ? ' past' : ''}${cur ? ' cur' : ''}"${cur ? ' id="nowblk"' : ''}><div class="tm"><b>${U.fmt(b.start)}</b></div><div class="brk">Break · ${U.dur(len)}</div></div>`;
   const hgt = Math.round(Math.min(170, Math.max(54, len * 1.15)));
   let icon = '', sub = '';
   if (b.type === 'event' && b.move) {
@@ -227,6 +229,8 @@ function blockRow(b, now) {
   } else if (b.type === 'travel') {
     icon = modeIcon(b.mode);
     sub = `${esc(b.summary || MODE_LABEL[b.mode] || '')}${b.warn ? `<br><b class="bad">${esc(b.warn)}</b>` : ''}`;
+  } else if (b.type === 'fun') {
+    sub = `${U.dur(len)} · something fun or relaxing`;
   } else if (b.type === 'meal') {
      sub = U.dur(len) + (b.during ? ` · during ${esc(b.during)}` : '');
   } else {
@@ -234,7 +238,7 @@ function blockRow(b, now) {
   }
   const chk = (b.type === 'task' || b.type === 'meal')
     ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
-  return `<div class="row ${b.type}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}" data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
+  return `<div class="row ${b.type}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}" data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
     <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
     <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div>${chk}</div>`;
 }
@@ -317,6 +321,14 @@ function welcomeCard() {
 // ───────────────────────── block sheets ─────────────────────────
 function openBlock(b) {
   const d = getDay(curDay);
+  if (b.type === 'break') return;
+  if (b.type === 'fun') {
+    const ideas = S.tasks.filter(t => !t.done && isFun(t)).slice(0, 6);
+    return openSheet(`<h3>Time for yourself ${tip('Kept free so the day is not all work. Change how much in Settings.')}</h3><p class="muted">${U.fmt(b.start)} – ${U.fmt(b.end)}</p>
+      ${ideas.length ? `<p class="lbl">From your list</p><div class="chips">${ideas.map(t => `<button data-act="edit-task" data-id="${t.id}">${esc(t.title)}</button>`).join('')}</div>` : ''}
+      <button data-act="fun-add">Add something fun to my tasks</button>
+      <button data-act="fun-skip">Not today</button>`);
+  }
   const time = `${U.fmt(b.start)} – ${U.fmt(b.end)} · ${U.dur((b.end - b.start) / MIN)}`;
   if (b.type === 'task') {
     const t = findTask(b.taskId);
@@ -470,9 +482,12 @@ function cats() {
     { id: 'work', name: 'Work', color: '#3b82f6' }, { id: 'home', name: 'Home', color: '#18a46b' },
     { id: 'errands', name: 'Errands', color: '#f08c2e' }, { id: 'personal', name: 'Personal', color: '#8b5cf6' },
   ];
+  if (!S.funCat) { S.funCat = true; if (!S.categories.some(c => c.fun)) S.categories.push({ id: 'fun', name: 'Fun', color: '#d946ef', fun: true }); }
   return S.categories;
 }
 const catOf = t => cats().find(c => c.id === t.cat);
+const isFun = t => !!(t.fun || catOf(t)?.fun);
+const EFF = { light: 'Light', normal: 'Normal', hard: 'Hard' };
 const priOf = t => t.prio ? 'high' : t.low ? 'low' : 'normal';
 const PRI = { high: 'High', normal: 'Normal', low: 'Low' };
 const priRank = t => t.prio ? 0 : t.low ? 2 : 1;
@@ -498,7 +513,8 @@ function renderTasks() {
 
   const row = t => {
     const c = catOf(t), pr = priOf(t);
-    const meta = [U.dur(t.remaining), ...constraintText(t)];
+    const eff = isFun(t) ? '' : effortOf({ ...t, remaining: t.remaining * MIN });
+    const meta = [U.dur(t.remaining), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
@@ -556,6 +572,12 @@ function openTaskEdit(t) {
   openSheet(`<div class="tedit">
     <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
     <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
+
+    <section><p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back. If you don't choose, long tasks (1h 30m+) count as hard and short ones (15 min or less) as light.")}</p>
+    ${isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['light', 'normal', 'hard'].map(v => {
+      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: t.remaining * MIN }) === v;
+      return `<button class="${(t.effort === v || guess) ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${t.effort === v ? '' : v}">${EFF[v]}${guess ? ' (auto)' : ''}</button>`;
+    }).join('')}</div>`}</section>
 
     <section><p class="lbl">Category</p>
     <div class="chips">${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
@@ -638,6 +660,8 @@ function renderSettings() {
   <section><h4>Day</h4>
     <div class="two"><label>Day starts<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Day ends<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
     <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
+    <div class="two"><label>Break during a task every (min)<input type="number" inputmode="numeric" ${bind('settings.focusMin', st.focusMin)}></label><label>Break length (min)<input type="number" inputmode="numeric" ${bind('settings.pauseMin', st.pauseMin)}></label></div>
+    <div class="two"><label>Time for yourself per day (min) ${tip('If your task list has less fun than this, the planner keeps some evening time free for something you enjoy. 0 turns it off.')}<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>
     <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
   </section>
 
@@ -848,6 +872,9 @@ const act = {
     el.parentElement.insertAdjacentHTML('afterend', `<div class="addr"><input type="number" inputmode="numeric" placeholder="Minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`);
     el.remove(); $('#cdur').focus();
   },
+  'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
+  'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  teff({ id, v }) { const t = findTask(id); if (v) t.effort = v; else delete t.effort; touch(); refreshTaskEdit(t); },
   tfilter({ v }) { taskView().filter = v; save(); render(); },
   tgroup({ v }) { taskView().group = v; save(); render(); },
   tpri({ id, v }) { const t = findTask(id); setPri(t, v); touch(); editing() ? refreshTaskEdit(t) : render(); },
