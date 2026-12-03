@@ -92,8 +92,7 @@ function markDone(b, on = true) {
 }
 
 function openCheckin(pending) {
-  const now = Date.now();
-  checkin = pending.map(b => ({ b, v: b.type === 'meal' && b.end <= now ? 'done' : 'no' }));
+  checkin = pending.map(b => ({ b, v: 'no' })); // nothing is ticked off unless you say so
   renderCheckin();
 }
 function renderCheckin() {
