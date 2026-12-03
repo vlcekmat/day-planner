@@ -227,12 +227,22 @@ function renderToday() {
   h += '<div class="timeline">';
   let cursor = null, nowPlaced = !isToday;
   const nowLine = () => `<div class="nowline" id="nowline"><span>${U.fmt(now)}</span></div>`;
-  for (const b of p.blocks) {
+  // things that happen during something else are drawn inside it, on a rail in its colour
+  const blocks = p.blocks;
+  const holds = (a, x) => a !== x && !a.skip && a.type !== 'break' && x.start >= a.start && x.start < a.end && (x.end <= a.end || a.end - a.start >= x.end - x.start);
+  const isHost = (b, i) => blocks.some((x, j) => j > i && holds(b, x));
+  const stack = [];
+  const close = () => { const top = stack.pop(); h += `<div class="span-end"><span>${esc(top.title)} until ${U.fmt(top.end)}</span></div></div>`; };
+  blocks.forEach((b, i) => {
+    while (stack.length && b.start >= stack.at(-1).end) close();
     if (!nowPlaced && b.start > now) { h += nowLine(); nowPlaced = true; }
     if (cursor != null && b.start - cursor >= 10 * MIN && !b.skip) h += `<div class="free"><span>${U.fmt(cursor)}</span>Free · ${U.dur((b.start - cursor) / MIN)}</div>`;
-    h += blockRow(b, now);
+    const host = stack.length < 2 && isHost(b, i);
+    h += blockRow(b, now, host);
+    if (host) { stack.push(b); h += `<div class="inside" style="--c:${railColor(b)}">`; }
     if (!b.skip) cursor = Math.max(cursor ?? b.end, b.end);
-  }
+  });
+  while (stack.length) close();
   if (!nowPlaced && now < (p.dayEnd || 0) + 3 * 3600e3) h += nowLine();
   if (!p.blocks.length) h += `<p class="muted center">Nothing planned. Add tasks or events with the + button</p>`;
   h += '</div>';
@@ -246,12 +256,16 @@ function renderToday() {
   if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
 }
 
-function blockRow(b, now) {
+function railColor(b) {
+  if (b.type === 'task') { const c = catOf(findTask(b.taskId) || {}); return c?.color || (b.fun ? 'var(--fun)' : 'var(--task)'); }
+  return { event: 'var(--event)', travel: 'var(--travel)', meal: 'var(--meal)' }[b.type] || 'var(--muted)';
+}
+function blockRow(b, now, host = false) {
   const cur = now >= b.start && now < b.end, past = b.end <= now;
   const len = (b.end - b.start) / MIN;
   if (b.type === 'ready') return `<div class="row ready${past ? ' past' : ''}${cur ? ' cur' : ''}"${cur ? ' id="nowblk"' : ''}><div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div><div class="card"><div class="t">Get ready</div><div class="s">${U.dur(len)} before you leave</div></div></div>`;
   if (b.type === 'break') return `<div class="row break${past ? ' past' : ''}${cur ? ' cur' : ''}"${cur ? ' id="nowblk"' : ''}><div class="tm"><b>${U.fmt(b.start)}</b></div><div class="brk">Break · ${U.dur(len)}</div></div>`;
-  const hgt = Math.round(Math.min(170, Math.max(54, len * 1.15)));
+  const hgt = host ? 54 : Math.round(Math.min(170, Math.max(54, len * 1.15))); // a group's length shows as its rail
   let icon = '', sub = '';
   if (b.type === 'event' && b.move) {
     sub = 'Change of location · planner only' + (b.how && !b.skip ? `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>` : '');

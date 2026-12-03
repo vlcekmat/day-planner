@@ -319,3 +319,15 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .two > label > input, .two > label > select, .times > label > input, .times > label > select { margin-top: 4px; }
 .two > label > .lt .tip, .times > label > .lt .tip { vertical-align: -3px; margin-left: 4px; }
 .two > label > input, .two > label > select { box-sizing: border-box; height: 44px; }
+
+/* overlapping things: drawn inside what they overlap, on a rail in its colour */
+.inside { position: relative; margin: -2px 0 0; padding-bottom: 2px; }
+.inside::before { content: ''; position: absolute; left: 62px; top: -4px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--c); opacity: .7; }
+.inside > .row .card, .inside > .row .brk, .inside > .free, .inside > .span-end { margin-left: 18px; }
+.inside > .free { margin-left: 78px; }
+.inside .inside::before { left: 80px; }
+.inside .inside > .row .card, .inside .inside > .row .brk, .inside .inside > .span-end { margin-left: 36px; }
+.inside > .nowline { margin-left: 72px; }
+.span-end { position: relative; margin: 2px 0 8px 60px; padding-left: 8px; font-size: 12px; color: var(--muted); }
+.span-end span::before { content: ''; display: inline-block; width: 10px; height: 3px; border-radius: 2px; background: var(--c); opacity: .7; vertical-align: middle; margin: 0 6px 2px -8px; }
+.inside > .span-end { margin-left: 60px; }

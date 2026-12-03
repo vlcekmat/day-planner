@@ -227,7 +227,9 @@ export async function buildPlan(key, progress = () => {}) {
     if (m.k === 'breakfast' && ready && ready.start < winStart) winStart = ready.start; // breakfast while getting ready
     let winEnd = U.at(key, c.to);
     if (isToday && now > winEnd) { if (now < winEnd + 90 * MIN) winEnd = planStart + 60 * MIN; else continue; }
-    meals.push({ key: m.k, name: m.name, winStart, winEnd, pref: U.at(key, c.at), dur: c.dur * MIN });
+    let pref = U.at(key, c.at);
+    if (m.k === 'breakfast' && ready && pref < ready.end && pref + c.dur * MIN > ready.start - 60 * MIN) pref = Math.max(pref, ready.start); // eat while getting ready
+    meals.push({ key: m.k, name: m.name, winStart, winEnd, pref, dur: c.dur * MIN });
   }
 
   // no free time for a meal? ask whether it's fine to eat during an event in its window
