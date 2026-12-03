@@ -1639,7 +1639,7 @@ applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 const SET_PAGES = [
   ['cal', 'Apple Calendar'], ['travel', 'Home and travel'], ['day', 'Your day'], ['breaks', 'Breaks and tasks'],
-  ['fun', 'Time for yourself'], ['meals', 'Meals'], ['look', 'Appearance'], ['places', 'Remembered places'], ['data', 'Backup'], ['app', 'About the app'],
+  ['fun', 'Time for yourself'], ['meals', 'Meals'], ['look', 'Appearance'], ['lang', 'Language'], ['places', 'Remembered places'], ['data', 'Backup'], ['app', 'About the app'],
 ];
 function setSummary(k) {
   const st = S.settings;
@@ -1649,7 +1649,8 @@ function setSummary(k) {
   if (k === 'breaks') return `${st.breakMin} min between tasks · default task ${st.defaultTaskMin} min`;
   if (k === 'fun') return +st.funMin ? `${U.dur(+st.funMin)} from ${st.funFrom}` : 'Off';
   if (k === 'meals') return mealList().filter(m => st.meals[m.k]?.on).map(m => m.name).join(', ') || 'None';
-  if (k === 'look') return `${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[st.theme || 'auto']} · ${ACCENTS.find(a => a[0] === (st.accent || 'violet'))[1]}`;
+  if (k === 'look') return [STYLES.find(x => x[0] === (st.style || 'minimal'))[1], (lang() === 'cs' ? { auto: 'Automaticky', light: 'Světlý', dark: 'Tmavý' } : { auto: 'Automatic', light: 'Light', dark: 'Dark' })[st.theme || 'auto'], ACCENTS.find(a => a[0] === (st.accent || 'violet'))[1]].map(x => lang() === 'cs' ? tr(x) : x).join(' · ');
+  if (k === 'lang') return (st.lang || 'auto') === 'auto' ? `${lang() === 'cs' ? 'Automaticky' : 'Automatic'} · ${lang() === 'cs' ? 'Čeština' : 'English'}` : st.lang === 'cs' ? 'Čeština' : 'English';
   if (k === 'places') { const n = Object.keys(S.places).length; return n ? `${n} remembered` : 'None yet'; }
   if (k === 'data') return 'Export or restore';
   if (k === 'app') return 'Version ' + VERSION;
@@ -1728,10 +1729,10 @@ function renderSettings() {
     <p class="lbl">Light or dark</p>
     <div class="seg" data-noi18n>${(lang() === 'cs' ? [['auto', 'Automaticky'], ['light', 'Světlý'], ['dark', 'Tmavý']] : [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]).map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
     <p class="muted small">Automatic follows your phone.</p>
-    <p class="lbl">Language</p>
-    <div class="seg" data-noi18n>${[['auto', 'Automatic'], ['en', 'English'], ['cs', 'Čeština']].map(([v, l]) => `<button class="${(st.lang || 'auto') === v ? 'on' : ''}" data-act="look-lang" data-v="${v}">${v === 'auto' ? (lang() === 'cs' ? 'Automaticky' : 'Automatic') : l}</button>`).join('')}</div>
     <p class="lbl">Colour</p>
     <div class="swatches">${ACCENTS.map(([v, l, c]) => `<button class="${(st.accent || 'violet') === v ? 'on' : ''}" style="--sw:${c}" data-act="look-accent" data-v="${v}"><i></i>${l}</button>`).join('')}</div>`,
+    lang: `<div class="seg" data-noi18n>${[['auto', 'Automatic'], ['en', 'English'], ['cs', 'Čeština']].map(([v, l]) => `<button class="${(st.lang || 'auto') === v ? 'on' : ''}" data-act="look-lang" data-v="${v}">${v === 'auto' ? (lang() === 'cs' ? 'Automaticky' : 'Automatic') : l}</button>`).join('')}</div>
+    <p class="muted small">Automatic follows your phone.</p>`,
     places: `
     ${places.length ? places.map(([k, p]) => `<div class="place" data-swipe="place:${esc(k)}"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   `,
@@ -1743,7 +1744,7 @@ function renderSettings() {
     <button class="primary" data-act="update">Reload latest version</button>`,
   };
   main.innerHTML = `<header class="top"><button class="nav" data-act="set-page" data-k="" aria-label="Back to settings">‹</button><div class="ttl left"><b>${SET_PAGES.find(x => x[0] === setPage)[1]}</b></div></header>
-    <section class="setpage${['meals', 'places', 'look'].includes(setPage) ? ' bare' : ''}">${pages[setPage]}</section>`;
+    <section class="setpage${['meals', 'places', 'look', 'lang'].includes(setPage) ? ' bare' : ''}">${pages[setPage]}</section>`;
   if (setPage === 'app') latestVersion().then(v => { const el = $('#latest'); if (el) el.textContent = !v ? 'offline, can\'t check' : v === VERSION ? 'up to date' : `version ${v} is available`; });
   $('#importfile')?.addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
