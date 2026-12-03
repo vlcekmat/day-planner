@@ -39,9 +39,9 @@ export const canDoAt = (t, place, carried = new Set()) => place === undefined ||
   (t.needs || []).every(n => place === 'home' || carried.has(n)));
 
 export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set() }) {
-  const occupied = busy.map(b => ({ start: b.start, end: b.end, mealsOk: !!b.mealsOk, tasksOk: !!b.tasksOk }));
+  const occupied = busy.map(b => ({ start: b.start, end: b.end, mealsOk: !!b.mealsOk, tasksOk: !!b.tasksOk, okTasks: b.okTasks || [] }));
   const blocks = [], warnings = [], unplaced = [];
-  const gaps = (kind = 'task') => freeGaps(planStart, dayEnd, occupied.filter(b => !(kind === 'meal' ? b.mealsOk : b.tasksOk)))
+  const gaps = (kind = 'task', id) => freeGaps(planStart, dayEnd, occupied.filter(b => !(kind === 'meal' ? b.mealsOk : b.tasksOk || b.okTasks?.includes(id))))
     .map(g => ({ start: up5(g.start), end: g.end }))
     .filter(g => g.end - g.start >= 5 * MIN);
 
@@ -85,12 +85,13 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     return { chunks, rem };
   };
   for (const t of queue) {
-    const gs = splitByZones(gaps(), zones).filter(g => canDoAt(t, g.place, carried));
+    const gs = splitByZones(gaps('task', t.id), zones)
+      .map(g => ({ ...g, start: Math.max(g.start, t.winStart ?? -Infinity), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried));
     if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
     const whole = gs.find(g => g.end - g.start >= t.remaining);
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap
-    const preferSplit = split && split.rem <= 0 && t.prio && whole && split.chunks[0][0] < whole.start - 2 * 3600e3;
+    const preferSplit = split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3;
     if (whole && !preferSplit) { place(t, whole.start, t.remaining); continue; }
     if (!split) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN }); continue; }
     split.chunks.forEach(([st, len], i) => place(t, st, len, i + 1));

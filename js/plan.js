@@ -192,7 +192,7 @@ export async function buildPlan(key, progress = () => {}) {
   const evBlocks = timed.map(e => ({
     type: 'event', id: 'ev-' + e.id, ev: e.id, title: e.title, start: e.start, end: effEnd[e.id] ?? e.end,
     location: locText(e), place: placeFor(e).type, skip: !!e.skip, move: e.kind === 'move',
-    mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks,
+    mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks, okTasks: e.okTasks || [],
     how: hows[e.id] ? { leg: hows[e.id].id, leave: hows[e.id].start, mode: hows[e.id].mode, summary: hows[e.id].summary, steps: hows[e.id].steps, warn: hows[e.id].warn } : null,
   }));
 
@@ -224,9 +224,11 @@ export async function buildPlan(key, progress = () => {}) {
   }
 
   // tasks
+  // only after / only before a time of day (e.g. opening hours)
+  const taskWindow = t => ({ winStart: t.after ? U.at(key, t.after) : -Infinity, winEnd: t.before ? U.at(key, t.before) : Infinity });
   const tasks = S.tasks
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
-    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [] }));
+    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
+    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : t.low ? -1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [], ...taskWindow(t) }));
 
   // things (e.g. laptop): always available at home; away only if you take them
   const things = st.things || [];
@@ -251,7 +253,8 @@ export async function buildPlan(key, progress = () => {}) {
     if (t?.where?.key === 'home') why.push('only at home');
     else if (t?.where?.key) why.push(`only at ${t.where.label}`);
     if (t?.needs?.length) why.push(`needs ${t.needs.map(thingName).join(' and ')}`);
-    u.reason = `${why.join(', ')}: no free time where that's possible today`;
+    if (t?.after || t?.before) why.push(t.after && t.before ? `only ${t.after}–${t.before}` : t.after ? `only after ${t.after}` : `only before ${t.before}`);
+    u.reason = `${why.join(', ') || 'no time'}: no free time when that's possible today`;
   }
   // A task at a place you won't be at anyway: side trip there, do it, then back to the event you're at
   // if it's still on, otherwise straight on to the next trip's destination (replacing that trip).
@@ -260,60 +263,110 @@ export async function buildPlan(key, progress = () => {}) {
     type: 'travel', id, leg: legKey, title, start: ch.leave, end: ch.arrive, mode: ch.mode, summary: ch.summary, steps: ch.steps, est: ch.est,
     via: ch.via || null, from, to, options: r.options.map(o => ({ mode: o.mode, via: o.via || null, leave: o.leave, arrive: o.arrive, summary: o.summary, steps: o.steps, est: o.est })),
   });
+  const travelMin = o => (o.arrive - o.leave) / MIN;
+  // events where you haven't said yet whether this task can happen during them
+  const undecided = id => active.filter(e => e.kind !== 'move' && !e.skip && e.end > planStart && eventRule(e).tasks === undefined
+    && !(e.okTasks || []).includes(id) && !(e.noTasks || []).includes(id));
+  // extra cost of a trip: minutes, with driving counted 1.5x (fuel)
+  const cost = o => travelMin(o) * (o.mode === 'car' || o.mode === 'pr' ? 1.5 : 1);
+  const blocksFor = id => evBlocks.filter(b => !b.skip && !b.move && !b.tasksOk && !b.okTasks.includes(id));
+  const clash = (s0, e0, skip, id) => [...blocksFor(id), ...legs, ...res.blocks, ...errands]
+    .some(b => b !== skip && b.start < e0 && b.end > s0);
   for (const u of [...res.unplaced]) {
     const t = S.tasks.find(x => x.id === u.id);
     if (!t?.where?.address || !(t.needs || []).every(n => carried.has(n))) continue;
     const target = { address: t.where.address, label: t.where.label, key: t.where.key };
     const need = u.min * MIN;
-    const taken = [...evBlocks.filter(b => !b.skip && !b.move && !b.tasksOk), ...legs, ...res.blocks, ...errands];
+    const { winStart, winEnd } = taskWindow(t);
+    const inWin = (a, b) => a >= winStart && b <= winEnd;
+    const userGo = d.legModes['errand-' + t.id], userBack = d.legModes['errand-back-' + t.id];
+    progress(`Trip for ${t.title}…`);
+    const cands = [];
+
+    // A) on the way: replace a trip you make anyway (e.g. work -> home becomes work -> errand -> home)
+    for (const L of legs.filter(l => l.from && l.to && l.start >= planStart && !String(l.leg || '').startsWith('errand'))) {
+      if (L.from.key === target.key || L.to.key === target.key) continue;
+      const evb = evBlocks.find(e => e.how?.leg === L.id);
+      const keep = { mode: L.mode, via: L.via }; // same vehicle as the original trip, so the car ends up where it would anyway
+      const goPref = userGo ? legPref(userGo) : keep, backPref = userBack ? legPref(userBack) : keep;
+      let go, back, rGo, rBack, tStart, tEnd;
+      if (evb) {
+        rBack = await legOptions(target, L.to, { arriveBy: L.end }, backPref, 'me');
+        if (rBack.geoError) { u.reason = `couldn't find “${t.where.label}” on the map`; break; }
+        back = pickOption(rBack.options, backPref, true); if (!back) continue;
+        tEnd = Math.floor(back.leave / (5 * MIN)) * 5 * MIN; tStart = tEnd - need;
+        rGo = await legOptions(L.from, target, { arriveBy: tStart }, goPref, 'me');
+        go = pickOption(rGo.options, goPref, true);
+      } else {
+        rGo = await legOptions(L.from, target, { departAt: L.start }, goPref, 'me');
+        if (rGo.geoError) { u.reason = `couldn't find “${t.where.label}” on the map`; break; }
+        go = pickOption(rGo.options, goPref, false); if (!go) continue;
+        tStart = U.ceil5(go.arrive); tEnd = tStart + need;
+        rBack = await legOptions(target, L.to, { departAt: tEnd }, backPref, 'me');
+        back = pickOption(rBack.options, backPref, false);
+      }
+      if (!go || !back || go.leave < planStart || back.arrive > dayEnd || !inWin(tStart, tEnd)) continue;
+      if (clash(go.leave, back.arrive, L, t.id)) continue;
+      cands.push({ kind: 'via', L, evb, go, back, rGo, rBack, tStart, tEnd, from: L.from, to: L.to, extra: cost(go) + cost(back) - cost(L) });
+    }
+
+    // B) a round trip from where you are during free time (back to the event if it's still on)
+    const taken = [...blocksFor(t.id), ...legs, ...res.blocks, ...errands];
     const gaps = freeGaps(planStart, dayEnd, taken).filter(g => g.end - g.start >= need + 10 * MIN).slice(0, 4);
-    let ok = false;
     for (const g of gaps) {
       const zone = zones.find(z => z.start <= g.start && g.start < z.end);
       const from = zone && placeObj.get(zone.place);
       if (!from || from.key === target.key) continue;
-      progress(`Trip for ${t.title}…`);
-      const goPref = legPref(d.legModes['errand-' + t.id]);
-      const rGo = await legOptions(from, target, { departAt: U.ceil5(g.start) }, goPref, 'me');
+      // car parked somewhere (not home): get around by public transport and come back to it
+      const parked = from.key !== 'home';
+      const goPref = userGo ? legPref(userGo) : {}, backPref = userBack ? legPref(userBack) : {};
+      const carAt = parked && !userGo ? from : 'me';
+      // leave so you arrive when the window opens, if it opens later
+      let dep = U.ceil5(g.start);
+      if (winStart > dep + 30 * MIN) dep = U.ceil5(winStart - 40 * MIN);
+      if (dep >= g.end) continue;
+      const rGo = await legOptions(from, target, { departAt: dep }, goPref, carAt);
       if (rGo.geoError) { u.reason = `couldn't find “${t.where.label}” on the map`; break; }
-      const go = pickOption(rGo.options, goPref, false);
-      if (!go) break;
-      let tStart = U.ceil5(go.arrive), tEnd = tStart + need;
-      // where to afterwards?
+      const go = pickOption(rGo.options, goPref, false, carAt); if (!go) continue;
+      const tStart = U.ceil5(Math.max(go.arrive, winStart)), tEnd = tStart + need;
+      if (!inWin(tStart, tEnd)) continue;
+      const backCar = go.mode === 'car' ? 'me' : carAt;
+      const rBack = await legOptions(target, from, { departAt: tEnd }, backPref, backCar);
+      const back = pickOption(rBack.options, go.mode === 'car' && !userBack ? { mode: 'car' } : backPref, false, backCar);
+      if (!back || back.arrive > g.end) continue;
       const running = evBlocks.find(e => !e.skip && !e.move && e.start <= tEnd && tEnd < e.end && evPlace[e.ev] === zone.place);
-      const nextLeg = running ? null : legs.filter(l => l.start >= g.start - MIN && l.from?.key === from.key).sort((a, b) => a.start - b.start)[0];
-      const backTo = nextLeg ? nextLeg.to : from;
-      const backPref = legPref(d.legModes['errand-back-' + t.id]);
-      let rBack, back;
-      if (nextLeg) {
-        // replaces a trip you'd make anyway: do it right before that trip, keeping the earlier time free
-        rBack = await legOptions(target, backTo, { arriveBy: nextLeg.end }, backPref, 'me');
-        back = pickOption(rBack.options, backPref, true);
-        if (!back) continue;
-        tEnd = Math.floor(back.leave / (5 * MIN)) * 5 * MIN; tStart = tEnd - need;
-        const rGo2 = await legOptions(from, target, { arriveBy: tStart }, goPref, 'me');
-        const go2 = pickOption(rGo2.options, goPref, true);
-        if (!go2 || go2.leave < g.start) continue;
-        Object.assign(go, go2); rGo.options = rGo2.options;
-      } else {
-        rBack = await legOptions(target, backTo, { departAt: tEnd }, backPref, 'me');
-        back = pickOption(rBack.options, backPref, false);
-        if (!back || back.arrive > g.end) continue;
-      }
-      const goB = legBlock('tr-e-' + t.id, 'errand-' + t.id, `To ${t.where.label}`, go, rGo, from, target);
-      const taskB = { type: 'task', taskId: t.id, title: t.title, start: tStart, end: tEnd, errand: true };
-      const backB = legBlock('tr-eb-' + t.id, 'errand-back-' + t.id, nextLeg ? nextLeg.title : `Back to ${running ? running.title : from.label}`, back, rBack, target, backTo);
-      if (nextLeg) {
-        legs.splice(legs.indexOf(nextLeg), 1);
-        const evb = evBlocks.find(e => e.how?.leg === nextLeg.id);
-        if (evb) evb.how = { leg: backB.id, leave: goB.start, mode: back.mode, summary: `${t.where.label} first, then ${back.summary}`, steps: [...go.steps, { type: 'park', text: `${t.title} (${U.dur(need / MIN)})` }, ...back.steps] };
-      }
-      errands.push(goB, taskB, backB);
-      res.unplaced.splice(res.unplaced.indexOf(u), 1);
-      ok = true;
-      break;
+      cands.push({ kind: 'round', go, back, rGo, rBack, tStart, tEnd, from, to: from, running, extra: cost(go) + cost(back) });
     }
-    if (!ok && !/on the map/.test(u.reason || '')) u.reason = `no free time for a trip to ${t.where.label} and back`;
+
+    // least extra travel wins; on a near tie, the earlier one
+    const c = cands.length ? cands.reduce((a, b) => (b.extra < a.extra - 5 || (Math.abs(b.extra - a.extra) <= 5 && b.go.leave < a.go.leave)) ? b : a) : null;
+    // would a quick trip during an event (not yet allowed) be clearly better? then ask
+    for (const e of undecided(t.id)) {
+      const from = placeObj.get(evPlace[e.id]);
+      if (!from || from.key === target.key) continue;
+      const s0 = Math.max(e.start, planStart), mid = U.ceil5(s0 + (e.end - s0) / 2 - need / 2);
+      const rT = await legOptions(from, target, { departAt: mid }, {}, from);
+      const go = pickOption(rT.options, {}, false, from);
+      if (!go || go.arrive + need + (go.arrive - go.leave) > e.end) continue;
+      if (!c || 2 * cost(go) + 10 < c.extra) { questions.push({ kind: 'taskDuring', task: t.id, name: t.title, ev: e.id, trip: Math.round(travelMin(go)) }); break; }
+    }
+    if (!c) { if (!/on the map/.test(u.reason || '')) u.reason = `no free time for a trip to ${t.where.label} and back`; continue; }
+    const goB = legBlock('tr-e-' + t.id, 'errand-' + t.id, `To ${t.where.label}`, c.go, c.rGo, c.from, target);
+    const taskB = { type: 'task', taskId: t.id, title: t.title, start: c.tStart, end: c.tEnd, errand: true };
+    const backTitle = c.kind === 'via' ? c.L.title : `Back to ${c.running ? c.running.title : c.from.label}`;
+    const backB = legBlock('tr-eb-' + t.id, 'errand-back-' + t.id, backTitle, c.back, c.rBack, target, c.to);
+    if (c.kind === 'via') {
+      legs.splice(legs.indexOf(c.L), 1);
+      if (c.evb) c.evb.how = { leg: backB.id, leave: goB.start, mode: c.back.mode, summary: `${t.where.label} first, then ${c.back.summary}`, steps: [...c.go.steps, { type: 'park', text: `${t.title} (${U.dur(need / MIN)})` }, ...c.back.steps] };
+    }
+    errands.push(goB, taskB, backB);
+    res.unplaced.splice(res.unplaced.indexOf(u), 1);
+  }
+  for (const u of res.unplaced) {
+    const t = S.tasks.find(x => x.id === u.id);
+    if (!t || t.where?.address || questions.some(q => q.kind === 'taskDuring' && q.task === t.id)) continue;
+    const e = undecided(t.id).find(e => e.end - Math.max(e.start, planStart) >= u.min * MIN);
+    if (e) questions.push({ kind: 'taskDuring', task: t.id, name: t.title, ev: e.id });
   }
   res.blocks.push(...errands.filter(b => b.type === 'task'));
   legs.push(...errands.filter(b => b.type === 'travel'));

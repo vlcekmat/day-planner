@@ -210,3 +210,59 @@ pre.code { background: var(--bg); padding: 10px; border-radius: 8px; font-size: 
 .thing .tog { margin: 0; font-size: 13px; gap: 6px; }
 .row.move .card { background: transparent; border: 1.5px dashed var(--event); border-left-width: 5px; padding: 6px 12px; }
 .row.move .t { font-size: 15px; }
+
+/* hints behind "?" */
+.tip { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; margin-left: 4px; vertical-align: middle; border-radius: 50%; border: 1.5px solid var(--line); background: none; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; flex: none; }
+.addbar .tip { align-self: center; width: 28px; height: 28px; }
+#tipbox { position: fixed; z-index: 100; max-width: min(300px, calc(100vw - 16px)); padding: 10px 12px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 14px; line-height: 1.45; box-shadow: 0 8px 30px rgb(0 0 0 / .25); }
+#tipbox b { color: inherit; }
+
+/* tasks, redesigned */
+.filters { display: flex; gap: 6px; overflow-x: auto; margin: 12px -14px 0; padding: 0 14px 2px; scrollbar-width: none; }
+.filters::-webkit-scrollbar { display: none; }
+.filters button { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; }
+.filters button small { color: var(--muted); font-size: 12px; }
+.filters button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.filters button.on small { color: inherit; opacity: .7; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
+.seg { display: flex; margin: 10px 0 4px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--line) 70%, transparent); }
+.seg button { flex: 1; padding: 6px 4px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+.seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.seg.pri button.on.high { background: var(--bad); color: #fff; }
+.seg.pri button.on.low { background: var(--muted); color: var(--panel); }
+.tgroup h4 { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 15px; }
+.tgroup h4 small { margin-left: auto; color: var(--muted); font-weight: 500; font-size: 12px; }
+.tasks { background: none; border: 0; display: flex; flex-direction: column; gap: 6px; overflow: visible; }
+.tasks li.task { position: relative; background: var(--panel); border: 0; border-radius: 12px; padding: 10px 10px 10px 14px; min-height: 52px; gap: 12px; box-shadow: 0 1px 2px rgb(0 0 0 / .04); overflow: hidden; }
+.tasks li.task::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.tasks li.task .chk { width: 24px; height: 24px; border-width: 2px; font-size: 13px; }
+.task .tb { flex: 1; min-width: 0; }
+.task .tt { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.task.pri-low .tt { color: var(--muted); font-weight: 400; }
+.task .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.task .meta .cat { font-style: normal; color: var(--c); font-weight: 600; }
+.flag { flex: none; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 8px; border: 1.5px dashed var(--line); background: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); }
+.flag.high { border: 0; background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.flag.low { border: 0; background: color-mix(in srgb, var(--muted) 15%, transparent); }
+.tasks.done li.task { opacity: .6; }
+.tasks.done .tt { text-decoration: line-through; }
+.empty { margin: 30px 0; text-align: center; color: var(--muted); }
+.donebox { margin-top: 18px; } .donebox summary { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+.tedit .ttl-in { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font-size: 20px; font-weight: 600; padding: 4px 0 8px; }
+.tedit .ttl-in:focus { outline: none; border-color: var(--accent); }
+.tedit section { margin-top: 6px; }
+.tedit .chips button .dot { margin-right: 6px; vertical-align: 1px; }
+.tedit .chips button.ghost { border-style: dashed; color: var(--muted); background: none; }
+.times { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 6px; margin-top: 8px; }
+.times label { font-size: 12px; color: var(--muted); }
+.times input { width: 100%; margin-top: 3px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 15px; }
+.tfoot { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 16px; padding: 10px 0 4px; background: var(--panel); }
+.tfoot button { margin: 0; }
+main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-shadow: none; }
+.tgroup h4 { text-transform: none; letter-spacing: 0; color: var(--text); margin: 18px 2px 8px !important; }
+.flag { border: 0; }
+.flag:not(.high):not(.low) { opacity: 0; width: 28px; }
+.tedit section { background: none; border: 0; padding: 0; margin: 14px 0 0; }
+.tasks li.task { min-height: 0; padding: 9px 10px 9px 14px; }
+.tfoot { bottom: calc(-20px - var(--safe-b)); margin-bottom: calc(-20px - var(--safe-b)); padding-bottom: calc(14px + var(--safe-b)); }
+.chips button.ghost { border-style: dashed; color: var(--muted); background: none; }

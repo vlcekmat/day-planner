@@ -48,9 +48,10 @@ const ICONS = {
 const modeIcon = () => '';
 
 // ───────────────────────── planning ─────────────────────────
+let replanAgain = false;
 async function replan({ ask = true } = {}) {
-  if (planning) return;
-  const d = getDay(curDay), now = Date.now();
+  if (planning) { replanAgain = true; return; } // e.g. switched day while another day was still planning
+  const key = curDay, d = getDay(key), now = Date.now();
   if (ask && curDay === U.todayKey() && d.plan) {
     const pending = d.plan.blocks.filter(b => (b.type === 'task' || b.type === 'meal') && !b.done && b.start < now);
     if (pending.length) return openCheckin(pending);
@@ -61,12 +62,17 @@ async function replan({ ask = true } = {}) {
       planning = 'Syncing Apple Calendar…'; render();
       try { await syncCalendars({ maxAge: 60e3 }); } catch (e) { toast('Calendar sync failed: ' + e.message); }
     }
-    d.plan = await buildPlan(curDay, msg => { planning = msg; const el = $('#progress'); if (el) el.textContent = msg; });
+    d.plan = await buildPlan(key, msg => { planning = msg; const el = $('#progress'); if (el) el.textContent = msg; });
     dirty = false; scrollNow = true;
   } catch (e) {
     console.error(e); toast('Planning failed: ' + e.message);
   }
   planning = null; saveNow(); render();
+  if (replanAgain) {
+    replanAgain = false;
+    const p = getDay(curDay).plan;
+    if (curDay >= U.todayKey() && (curDay !== key || !p || p.stale)) replan({ ask: false });
+  }
 }
 
 function markDone(b, on = true) {
@@ -97,7 +103,7 @@ function openCheckin(pending) {
 }
 function renderCheckin() {
   const now = Date.now();
-  openSheet(`<h3>Quick check-in</h3><p class="muted">What happened with these? Then I'll plan the rest of your day.</p>
+  openSheet(`<h3>Quick check-in ${tip("What happened with these? Then I'll plan the rest of your day.")}</h3>
     ${checkin.map((c, i) => {
       const opts = c.b.type === 'meal' ? [['done', 'Eaten'], ['skip', 'Skipped'], ['no', 'Not yet']] : [['done', 'Done'], ['part', c.b.end > now ? 'Still on it' : 'Partly'], ['no', 'Not yet']];
       return `<div class="ci"><div><b>${esc(c.b.title)}</b><small>${U.fmt(c.b.start)}–${U.fmt(c.b.end)}</small></div>
@@ -175,7 +181,7 @@ function renderToday() {
     h += `<div class="empty">
       <p>${nEv} event${nEv === 1 ? '' : 's'} · ${nT} task${nT === 1 ? '' : 's'}</p>
       <button class="primary" data-act="replan">Plan my day</button>
-      <p class="muted small">Connect your Apple Calendar in Settings and your events appear here automatically.</p></div>`;
+      ${tip('Connect your Apple Calendar in Settings and your events appear here automatically.')}</div>`;
     main.innerHTML = h; return;
   }
 
@@ -197,7 +203,7 @@ function renderToday() {
   h += '</div>';
 
   if (p.unplaced?.length) {
-    h += `<div class="card-box"><b>Didn't fit today</b> <span class="muted">(stays on your list for tomorrow)</span>
+    h += `<div class="card-box"><b>Didn't fit today</b> ${tip('These stay on your list and come back tomorrow.')}
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
   h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}${dirty ? ' · <b>changes pending — tap Replan</b>' : ''}</p>`;
@@ -274,6 +280,11 @@ function questionCard(q, i, d) {
     const a = ev(q.a), b = ev(q.b);
     return `<div class="q"><b>These overlap — which will you go to?</b><small>“${esc(a.title)}” ${when(a)} and “${esc(b.title)}” ${when(b)}</small>
       <div class="chips"><button data-act="ans" data-i="${i}" data-v="a">${esc(a.title)}</button><button data-act="ans" data-i="${i}" data-v="b">${esc(b.title)}</button><button data-act="ans" data-i="${i}" data-v="both">Both are fine</button></div></div>`;
+  }
+  if (q.kind === 'taskDuring') {
+    const e = ev(q.ev);
+    return `<div class="q"><b>Can you do “${esc(q.name)}” during “${esc(e.title)}”?</b><small>${when(e)}${q.trip ? ` · about ${q.trip} min there by public transport` : ''}</small>
+      <div class="chips"><button data-act="ans" data-i="${i}" data-v="yes">Yes</button><button data-act="ans" data-i="${i}" data-v="any">Yes, any task during “${esc(e.title)}”</button><button data-act="ans" data-i="${i}" data-v="no">No</button></div></div>`;
   }
   if (q.kind === 'mealDuring') {
     const e = ev(q.ev);
@@ -357,7 +368,7 @@ function openTravel(b) {
     : `<a class="btn primary" href="${navUrl(b.from, b.to, b.mode)}" target="_blank" rel="noopener">Open directions in Google Maps</a>`;
   openSheet(`<h3>${esc(b.title)}</h3><p class="muted">${esc(b.from?.label || '')} → ${esc(b.to?.label || '')}</p>
     ${b.warn ? `<p class="bad">${esc(b.warn)}</p>` : ''}
-    <p class="lbl">Your route · leave ${U.fmt(b.start)}</p>${stepList(b.steps)}
+    <p class="lbl">Your route · leave ${U.fmt(b.start)} ${b.est ? tip('Times are rough estimates. Add a Google Maps key in Settings for live traffic and timetables.') : ''}</p>${stepList(b.steps)}
     ${nav}
     <p class="lbl">Choose how to get there</p>
     ${(b.options || []).map(optBtn).join('')}
@@ -368,7 +379,7 @@ function openTravel(b) {
     <div class="addr"><input type="text" id="via-addr" placeholder="e.g. a train station or P+R"><button data-act="via-new" data-leg="${b.leg}">Use</button></div>
     <label class="rem"><input type="checkbox" id="via-rem" checked> Save as a transfer point</label>` : ''}
     ${pref.mode || veh.length ? `<button data-act="pick-mode" data-leg="${b.leg}" data-m="">Reset to my default (${MODE_LABEL[S.settings.mode]})</button>` : ''}
-    ${b.est ? '<p class="muted small">Times are rough estimates. Add a Google Maps key in Settings for live traffic and timetables.</p>' : ''}`);
+`);
 }
 
 function setLegPref(leg, patch) {
@@ -399,8 +410,12 @@ function knownPlaces() {
   return [...out.values()].slice(0, 10);
 }
 const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name || id;
+/** A small "?" that shows a hint on tap; hints stay out of sight otherwise. */
+const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" aria-label="Help">?</button>`;
+
 function constraintText(t) {
   const parts = [];
+  if (windowText(t)) parts.push(windowText(t));
   if (t.where?.key) parts.push(t.where.key === 'home' ? 'Home' : 'At ' + t.where.label);
   for (const n of t.needs || []) parts.push(thingName(n));
   return parts;
@@ -409,8 +424,22 @@ function constraintText(t) {
 function addTasks(text) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
-    let where = null; const needs = [];
-    const line = raw.replace(/(^|\s)@([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
+    let where = null, cat = null, after = null, before = null; const needs = [];
+    const hm = (h, m) => `${String(+h).padStart(2, '0')}:${m || '00'}`;
+    let txt = raw
+      .replace(/(^|\s)#([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
+        const low = tag.toLowerCase();
+        let c = cats().find(x => x.id === low || x.name.toLowerCase() === low);
+        if (!c) { c = { id: low, name: tag[0].toUpperCase() + tag.slice(1), color: CAT_COLORS[cats().length % CAT_COLORS.length] }; cats().push(c); }
+        cat = c.id; return sp;
+      })
+      .replace(/(^|\s)(\d{1,2})(?::(\d{2}))?\s*[-–]\s*(\d{1,2})(?::(\d{2}))?(?=\s|$)/u, (m0, sp, h1, m1, h2, m2) => {
+        if (+h1 > 23 || +h2 > 23 || +h2 <= +h1) return m0;
+        after = hm(h1, m1); before = hm(h2, m2); return sp;
+      })
+      .replace(/(^|\s)(?:after|po|od)\s+(\d{1,2})(?::(\d{2}))?(?=\s|$)/iu, (_, sp, h, m) => { after = hm(h, m); return sp; })
+      .replace(/(^|\s)(?:before|by|před|pred)\s+(\d{1,2})(?::(\d{2}))?(?=\s|$)/iu, (_, sp, h, m) => { before = hm(h, m); return sp; });
+    const line = txt.replace(/(^|\s)@([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
       const low = tag.toLowerCase();
       if (low === 'home' || low === 'doma') { where = { key: 'home', label: 'Home' }; return sp; }
       const th = (S.settings.things ||= []).find(x => x.id === low || x.name.toLowerCase() === low);
@@ -425,30 +454,79 @@ function addTasks(text) {
     const l = U.parseTaskLine(line);
     if (!l) continue;
     const min = l.min || +S.settings.defaultTaskMin || 30;
-    S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, prio: l.prio, created: Date.now(), ...(where ? { where } : {}), ...(needs.length ? { needs } : {}) });
+    const curFilter = taskView().filter;
+    if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
+    S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
+      ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}) });
     n++;
   }
   if (n) touch();
   return n;
 }
 
+const CAT_COLORS = ['#3b82f6', '#18a46b', '#f08c2e', '#8b5cf6', '#e0384b', '#0ea5a4', '#d946ef', '#a3a3a3'];
+function cats() {
+  S.categories ||= [
+    { id: 'work', name: 'Work', color: '#3b82f6' }, { id: 'home', name: 'Home', color: '#18a46b' },
+    { id: 'errands', name: 'Errands', color: '#f08c2e' }, { id: 'personal', name: 'Personal', color: '#8b5cf6' },
+  ];
+  return S.categories;
+}
+const catOf = t => cats().find(c => c.id === t.cat);
+const priOf = t => t.prio ? 'high' : t.low ? 'low' : 'normal';
+const PRI = { high: 'High', normal: 'Normal', low: 'Low' };
+const priRank = t => t.prio ? 0 : t.low ? 2 : 1;
+function windowText(t) {
+  if (t.after && t.before) return `${t.after}–${t.before}`;
+  if (t.after) return `after ${t.after}`;
+  if (t.before) return `before ${t.before}`;
+  return '';
+}
+const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
+
 function renderTasks() {
-  const today = U.todayKey();
-  const active = S.tasks.filter(t => !t.done && (!t.notBefore || t.notBefore <= today));
-  const later = S.tasks.filter(t => !t.done && t.notBefore && t.notBefore > today);
+  const today = U.todayKey(), tv = taskView();
+  const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
+  const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
+  const open = S.tasks.filter(t => !t.done);
+  const active = open.filter(t => !isLater(t));
+  const shown = active.filter(pass), later = open.filter(t => isLater(t) && pass(t));
   const done = S.tasks.filter(t => t.done);
   const total = active.reduce((a, t) => a + t.remaining, 0);
-  const row = t => `<li data-act="edit-task" data-id="${t.id}">
-    <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
-    <span class="tt">${esc(t.title)}${t.notBefore && !t.done ? `<small>from ${U.dayLabel(t.notBefore)}</small>` : ''}${constraintText(t).length ? `<span class="tags">${constraintText(t).map(c => `<i>${esc(c)}</i>`).join('')}</span>` : ''}</span>
-    <button class="chip" data-act="tdur" data-id="${t.id}">${U.dur(t.remaining)}</button>
-    <button class="star ${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}" aria-label="Important">★</button></li>`;
+  const order = new Map(S.tasks.map((t, i) => [t.id, i]));
+  const sortT = list => tv.group === 'list' ? list : [...list].sort((a, b) => priRank(a) - priRank(b) || order.get(a.id) - order.get(b.id));
+
+  const row = t => {
+    const c = catOf(t), pr = priOf(t);
+    const meta = [U.dur(t.remaining), ...constraintText(t)];
+    if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
+    if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
+    return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
+      <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
+      <div class="tb"><span class="tt">${esc(t.title)}</span>
+        <span class="meta">${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
+      ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
+  };
+  const section = (title, list, color) => list.length ? `<section class="tgroup">
+      <h4>${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(title)}<small>${list.length} · ${U.dur(list.reduce((a, t) => a + t.remaining, 0))}</small></h4>
+      <ul class="tasks">${sortT(list).map(row).join('')}</ul></section>` : '';
+  let body;
+  if (!shown.length) body = `<div class="empty">${active.length ? 'Nothing here with this filter.' : 'No tasks yet. Type one above, or paste a whole list.'}</div>`;
+  else if (tv.group === 'cat') body = [...cats().map(c => section(c.name, shown.filter(t => t.cat === c.id), c.color)), section('No category', shown.filter(t => !catOf(t)))].join('');
+  else if (tv.group === 'prio') body = ['high', 'normal', 'low'].map(p => section(PRI[p] + ' priority', shown.filter(t => priOf(t) === p))).join('');
+  else body = `<section class="tgroup"><ul class="tasks">${shown.map(row).join('')}</ul></section>`;
+
+  const count = f => active.filter(f).length;
+  const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
+    .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add task… e.g. “Gym 1h” or “!Report 90m”" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button></div>
-    <p class="hint">Paste a whole list — one task per line. <b>@laptop</b> = needs your laptop · <b>@home</b> = only at home · <b>!</b> = important · no time given = ${S.settings.defaultTaskMin} min. Unfinished tasks roll over automatically.</p>
-    <ul class="tasks">${active.map(row).join('') || '<li class="muted center">No tasks — add some above </li>'}</ul>
-    ${later.length ? `<h4>Later</h4><ul class="tasks">${later.map(row).join('')}</ul>` : ''}
-    ${done.length ? `<details><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+
+    <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
+    <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
+    ${body}
+    ${later.length ? section('Later', later) : ''}
+    ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
     ${dirty ? `<div class="sticky"><button class="primary" data-act="plan-now">Update ${U.dayLabel(curDay).toLowerCase()}'s plan</button></div>` : ''}`;
   const ta = $('#newtask');
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
@@ -456,9 +534,11 @@ function renderTasks() {
 }
 
 function durChips(id, cur) {
-  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}</div>
-    <div class="addr"><input type="number" inputmode="numeric" placeholder="Custom minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`;
+  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}<button class="ghost" data-act="dur-other" data-id="${id}">Other</button></div>`;
 }
+function setPri(t, v) { delete t.low; t.prio = v === 'high'; if (v === 'low') t.low = true; if (!t.prio) delete t.prio; }
+function setWin(t, a, b) { if (a) t.after = a; else delete t.after; if (b) t.before = b; else delete t.before; }
+
 /** Re-render the open task editor in place (keeps it open and keeps the scroll position). */
 function refreshTaskEdit(t) {
   const panel = $('#sheet .panel'), y = panel.scrollTop;
@@ -468,23 +548,40 @@ function refreshTaskEdit(t) {
 const editing = () => sheetOpen && !!$('#ttitle');
 
 function openTaskEdit(t) {
-  const w = t.where;
+  const w = t.where, pr = priOf(t), id = t.id;
   const custom = w?.address && !knownPlaces().some(p => p.key === w.key) ? [{ key: w.key, label: w.label, address: w.address }] : [];
-  openSheet(`<h3>Edit task</h3>
-    <input type="text" id="ttitle" data-id="${t.id}" value="${esc(t.title)}">
-    <p class="lbl">Time needed${t.remaining !== t.min ? ` (originally ${U.dur(t.min)})` : ''}</p>${durChips(t.id, t.remaining)}
-    <div class="chips"><button class="${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}">★ Important</button>
-    <button data-act="ttop" data-id="${t.id}">${S.tasks[0]?.id === t.id ? 'At the top' : 'Move to top'}</button>
-    ${t.notBefore && t.notBefore > U.todayKey() ? `<button class="on" data-act="unsnooze" data-id="${t.id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${t.id}">Not today</button>`}</div>
-    <p class="lbl">Where can you do it?</p>
-    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${t.id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" id="tplace" placeholder="Other place, e.g. Post office, Vinohradská 1"><button data-act="twhere-new" data-id="${t.id}">Set</button></div>
-    ${w?.address ? `<p class="muted small">If you won't be there anyway, I'll plan a trip there and back into your free time.</p>` : ''}
-    <p class="lbl">What do you need for it?</p>
-    <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${t.id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
-    <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${t.id}">Add</button></div>
-    <button class="primary" data-act="tsave" data-id="${t.id}">Done</button>
-    <button class="danger" data-act="tdel" data-id="${t.id}">Delete task</button>`);
+  const later = t.notBefore && t.notBefore > U.todayKey();
+  const presets = [['', '', 'Any time'], ['', '12:00', 'Morning'], ['12:00', '17:00', 'Afternoon'], ['17:00', '', 'Evening']];
+  const isPreset = presets.some(([a, b]) => (t.after || '') === a && (t.before || '') === b);
+  openSheet(`<div class="tedit">
+    <input type="text" class="ttl-in" id="ttitle" data-id="${id}" value="${esc(t.title)}">
+    <div class="seg pri">${['low', 'normal', 'high'].map(p => `<button class="${pr === p ? 'on ' + p : ''}" data-act="tpri" data-id="${id}" data-v="${p}">${PRI[p]}</button>`).join('')}</div>
+
+    <section><p class="lbl">Category</p>
+    <div class="chips">${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
+      <button class="ghost" data-act="tcat-new" data-id="${id}">+ New</button></div></section>
+
+    <section><p class="lbl">Time needed${t.remaining !== t.min ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
+
+    <section><p class="lbl">When ${tip('Not before / Done by limit the time of day, e.g. opening hours. Only on: a single day.')}</p>
+    <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
+    <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
+      <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
+      <label>Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label></div>
+    <div class="chips">${later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
+      <button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button></div></section>
+
+    <section><p class="lbl">Where ${tip("A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.")}</p>
+    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" id="tplace" placeholder="Other place or address"><button data-act="twhere-new" data-id="${id}">Set</button></div>
+</section>
+
+    <section><p class="lbl">Things needed</p>
+    <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${id}">Add</button></div></section>
+
+    <div class="tfoot"><button class="danger" data-act="tdel" data-id="${id}">Delete</button><button class="primary" data-act="tsave" data-id="${id}">Done</button></div>
+  </div>`);
 }
 
 // ───────────────────────── settings ─────────────────────────
@@ -507,8 +604,8 @@ function renderSettings() {
         <input type="text" ${bind('settings.relay', st.relay)} placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off"></li>
       <li>On your iPhone open the <b>Calendar</b> app → <b>Calendars</b> → tap <b>(i)</b> next to a calendar → turn on <b>Public Calendar</b> → <b>Share Link…</b> → <b>Copy</b>. Paste it below. Repeat for every calendar you want planned.</li>
     </ol>
-    <p class="muted small">Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.</p></details>
-    <p class="lbl">Calendar links</p>
+</details>
+    <p class="lbl">Calendar links ${tip('Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.')}</p>
     ${(st.icalFeeds || []).map((f, i) => `<div class="pr"><input type="text" ${bind(`settings.icalFeeds.${i}.name`, f.name)} placeholder="Name"><input type="text" ${bind(`settings.icalFeeds.${i}.url`, f.url)} placeholder="webcal://p…-caldav.icloud.com/published/…" autocapitalize="off"><button class="mini danger" data-act="feed-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="feed-add">+ Add calendar link</button>
     <button data-act="sync-now">Sync now</button>
@@ -525,10 +622,10 @@ function renderSettings() {
     <label>Preferred way to travel<select data-bind="settings.mode">${Object.entries(MODE_LABEL).filter(([k]) => k !== 'walk' && k !== 'bike').map(([k, l]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label>Arrive early by (min)<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
     <label class="tog">Plan the trip back home at the end of the day<input type="checkbox" data-bind="settings.returnHome" ${st.returnHome ? 'checked' : ''}></label>
-    <p class="lbl">Transfer points <span class="muted">(e.g. the train station or P+R where you park and continue by public transport)</span></p>
+    <p class="lbl">Transfer points ${tip('E.g. the train station or P+R where you park and continue by public transport.')}</p>
     ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="pr-add">+ Add transfer point</button>
-    <label>Google Maps API key <span class="muted">(stored only on this phone)</span><input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
+    <label>Google Maps API key ${tip('Stored only on this phone.')}<input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
     <button class="mini" data-act="test-key">Test key</button>
     <details><summary>How to get a free key (~5 min)</summary><ol class="steps">
       <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>, create a project and add a billing account (the monthly free tier easily covers personal use).</li>
@@ -544,8 +641,7 @@ function renderSettings() {
     <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
   </section>
 
-  <section><h4>Things you take with you</h4>
-    <p class="muted small">Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them; away from home only if you take them, and the planner asks when it matters.</p>
+  <section><h4>Things you take with you ${tip('Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them; away from home only if you take them, and the planner asks when it matters.')}</h4>
     ${(st.things || []).map((th, i) => `<div class="thing"><input type="text" ${bind(`settings.things.${i}.name`, th.name)} placeholder="e.g. Laptop"><label class="tog small">Usually with me<input type="checkbox" data-bind="settings.things.${i}.usually" ${th.usually ? 'checked' : ''}></label><button class="mini danger" data-act="thing-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="thing-add">+ Add thing</button>
   </section>
@@ -560,8 +656,7 @@ function renderSettings() {
     ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   </section>
 
-  <section><h4>Data</h4>
-    <p class="muted small">Saved on this phone automatically. Export a backup now and then.</p>
+  <section><h4>Data ${tip('Saved on this phone automatically. Export a backup now and then.')}</h4>
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
     <button class="danger" data-act="reset">${resetArmed ? 'Tap again to erase everything' : 'Erase all data'}</button>
   </section>
@@ -644,7 +739,7 @@ const act = {
   'ev-extend'({ id, m }) { const e = findEv(id); editEvent(e, { end: Math.max(e.end, Date.now()) + +m * MIN }); closeSheet(); save(); replan({ ask: false }); },
   'ev-edit'({ id }) {
     const e = findEv(id), hm = t => `${U.pad(new Date(t).getHours())}:${U.pad(new Date(t).getMinutes())}`;
-    openSheet(`<h3>Edit in planner</h3><p class="muted small">Only changes this plan. ${e.source === 'cal' ? 'Your calendar stays as it is.' : ''}</p>
+    openSheet(`<h3>Edit in planner ${tip('Only changes this plan. Your calendar stays as it is.')}</h3>
       <input type="text" id="ee-t" value="${esc(e.title)}">
       <div class="two"><label>Start<input type="time" id="ee-s" value="${hm(e.start)}"></label><label>End<input type="time" id="ee-e" value="${hm(e.end)}"></label></div>
       <button class="primary" data-act="ev-edit-save" data-id="${id}">Save & replan</button>`);
@@ -709,6 +804,10 @@ const act = {
       if (v === 'a') findEv(q.b).skip = true;
       else if (v === 'b') findEv(q.a).skip = true;
       else d.okPairs.push(q.a + '|' + q.b);
+    } else if (q.kind === 'taskDuring') {
+      const e = findEv(q.ev);
+      if (v === 'any') ((S.eventRules ||= {})[titleKey(e)] ||= {}).tasks = true;
+      else { const k = v === 'yes' ? 'okTasks' : 'noTasks'; e[k] = [...new Set([...(e[k] || []), q.task])]; }
     } else if (q.kind === 'mealDuring') {
       const e = findEv(q.ev);
       if (v === 'always') ((S.eventRules ||= {})[titleKey(e)] ||= {}).meals = true;
@@ -737,6 +836,35 @@ const act = {
     t.done = !t.done; t.done ? (t.doneAt = Date.now()) : delete t.doneAt;
     touch(); render();
   },
+  tip({ t }, el) {
+    $('#tipbox')?.remove();
+    const r = el.getBoundingClientRect(), box = document.createElement('div');
+    box.id = 'tipbox'; box.innerHTML = t; document.body.append(box);
+    const w = box.offsetWidth, x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+    const below = r.bottom + 8 + box.offsetHeight < innerHeight;
+    box.style.left = x + 'px'; box.style.top = (below ? r.bottom + 8 : r.top - 8 - box.offsetHeight) + 'px';
+  },
+  'dur-other'({ id }, el) {
+    el.parentElement.insertAdjacentHTML('afterend', `<div class="addr"><input type="number" inputmode="numeric" placeholder="Minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`);
+    el.remove(); $('#cdur').focus();
+  },
+  tfilter({ v }) { taskView().filter = v; save(); render(); },
+  tgroup({ v }) { taskView().group = v; save(); render(); },
+  tpri({ id, v }) { const t = findTask(id); setPri(t, v); touch(); editing() ? refreshTaskEdit(t) : render(); },
+  'tpri-cycle'({ id }) { const t = findTask(id); setPri(t, { normal: 'high', high: 'low', low: 'normal' }[priOf(t)]); touch(); render(); },
+  tcat({ id, v }) { const t = findTask(id); t.cat = t.cat === v ? undefined : v; if (!t.cat) delete t.cat; touch(); refreshTaskEdit(t); },
+  'tcat-new'({ id }) {
+    const panel = $('#sheet .tedit section .chips'); if ($('#newcat')) return;
+    panel.insertAdjacentHTML('afterend', `<div class="addr"><input type="text" id="newcat" placeholder="Category name"><button data-act="tcat-add" data-id="${id}">Add</button></div>`);
+    $('#newcat').focus();
+  },
+  'tcat-add'({ id }) {
+    const name = $('#newcat').value.trim(); if (!name) return;
+    const cid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!cats().some(c => c.id === cid)) cats().push({ id: cid, name, color: CAT_COLORS[cats().length % CAT_COLORS.length] });
+    const t = findTask(id); t.cat = cid; touch(); refreshTaskEdit(t);
+  },
+  twin({ id, a, b }) { const t = findTask(id); setWin(t, a, b); touch(); refreshTaskEdit(t); },
   tprio({ id }) { const t = findTask(id); t.prio = !t.prio; touch(); editing() ? refreshTaskEdit(t) : render(); },
   tdur({ id }) { const t = findTask(id); openSheet(`<h3>${esc(t.title)}</h3><p class="lbl">How long will it take?</p>${durChips(id, t.remaining)}`); },
   setdur({ id, m }) {
@@ -757,8 +885,8 @@ const act = {
   move() {
     const t = new Date(U.ceil5(Date.now() + 30 * MIN));
     const places = [{ key: 'home', label: 'Home' }, ...knownPlaces()];
-    openSheet(`<h3>Change location · ${U.dayLabel(curDay)}</h3>
-      <p class="muted small">Tell the planner where you'll be from a certain time. It plans the trip there and fits tasks to that place. Nothing is added to your calendar.</p>
+    openSheet(`<h3>Change location · ${U.dayLabel(curDay)} ${tip("Tell the planner where you'll be from a certain time. It plans the trip there and fits tasks to that place. Nothing is added to your calendar.")}</h3>
+
       <label>From<input type="time" id="mvt" value="${U.pad(t.getHours())}:${U.pad(t.getMinutes())}"></label>
       <p class="lbl">Where?</p>
       <div class="chips">${places.map(p => `<button data-act="move-save" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
@@ -861,6 +989,8 @@ const act = {
 // ───────────────────────── events ─────────────────────────
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
+  if (el?.dataset.act !== 'tip') $('#tipbox')?.remove();
+  else e.preventDefault(); // a "?" inside a label shouldn't toggle the label's input
   if (!el) return;
   if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
   const fn = act[el.dataset.act];
@@ -868,6 +998,13 @@ document.addEventListener('click', e => {
 });
 function onBind(e) {
   const el = e.target;
+  if (['tafter', 'tbefore', 'tday'].includes(el.id)) {
+    if (e.type !== 'change') return;
+    const t = findTask(el.dataset.id); if (!t) return;
+    if (el.id === 'tday') { if (el.value) t.onDay = el.value; else delete t.onDay; }
+    else setWin(t, el.id === 'tafter' ? el.value : t.after, el.id === 'tbefore' ? el.value : t.before);
+    touch(); refreshTaskEdit(t); return;
+  }
   if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
   const path = el.dataset?.bind; if (!path) return;
   let v = el.type === 'checkbox' ? el.checked : el.value;
@@ -879,6 +1016,7 @@ function onBind(e) {
 document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
 $('#sheet .backdrop').addEventListener('click', closeSheet);
+addEventListener('scroll', () => $('#tipbox')?.remove(), true);
 
 // Swipe the sheet down to dismiss it (from the handle, or anywhere when its content is scrolled to the top).
 (() => {
