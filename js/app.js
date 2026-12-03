@@ -9,6 +9,7 @@ import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
+import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
 
@@ -1281,14 +1282,6 @@ function openTaskEdit(t) {
 
 
 // ───────────────────────── items ─────────────────────────
-function itemUses(th) {
-  const tasks = S.tasks.filter(t => !t.done && t.needs?.includes(th.id));
-  const names = eventTitles();
-  const evs = Object.entries(S.eventRules || {}).filter(([, r]) => r.bring?.includes(th.id)).map(([k]) => k.replace(/^title:/, ''))
-    .map(k => names.find(x => U.norm(x) === k) || k.charAt(0).toUpperCase() + k.slice(1));
-  for (const m of mealList()) if (S.settings.meals[m.k]?.needs?.includes(th.id)) evs.push(m.name);
-  return { tasks, evs };
-}
 function renderItems() {
   const things = S.settings.things ||= [];
   const card = (th, i) => {
@@ -1306,8 +1299,7 @@ function renderItems() {
 function openItem(i) {
   const th = S.settings.things[i]; if (!th) return;
   const at = keptAt(th), u = itemUses(th);
-  const places = [{ key: 'home', label: 'Home' }, ...knownPlaces(), ...Object.entries(S.itemPlaces || {}).map(([key, label]) => ({ key, label }))]
-    .filter((p, j, a) => a.findIndex(x => x.key === p.key) === j);
+  const places = itemPlaceChoices();
   openSheet(`<div class="tedit">
     <p class="kind">Item</p>
     <input type="text" class="ttl-in" id="iname" data-i="${i}" value="${esc(th.name)}" placeholder="Item name">
@@ -1850,8 +1842,7 @@ const act = {
   },
   'wz-thing-new'() {
     const name = $('#wzthing')?.value.trim(); if (!name) return;
-    const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
-    if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
+    const tid = addItem(name);
     const t = findTask(wiz.id); if (!(t.needs || []).includes(tid)) t.needs = [...(t.needs || []), tid];
     touch(); wizRender();
   },
@@ -1886,9 +1877,8 @@ const act = {
   },
   'item-add'() {
     const name = $('#newitem')?.value.trim(); if (!name) return;
-    const id = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
-    if (!S.settings.things.some(x => x.id === id)) S.settings.things.push({ id, name, usually: false });
-    save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
+    const id = addItem(name);
+    render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
   'swipe-edit'({ w }) { swClose(); swOpenEditor(w); },
   'swipe-del'({ w }) {
@@ -1916,24 +1906,18 @@ const act = {
   'item-edit'({ i }) { openItem(+i); },
   'item-done'() { closeSheet(); render(); },
   'item-at'({ i, k }) {
-    const th = S.settings.things[+i], at = keptAt(th);
-    th.at = at.includes(k) ? at.filter(x => x !== k) : [...at, k];
-    if (!th.at.length) th.at = ['home'];
-    if (th.at.length === 1 && th.at[0] === 'home') delete th.at;
+    toggleItemAt(S.settings.things[+i].id, k);
     touch(); refreshSheet(() => openItem(+i));
   },
   'item-at-new'({ i }) {
     const a = $('#iplace').value.trim(); if (!a) return;
-    const k = 'a:' + U.norm(a); (S.itemPlaces ||= {})[k] = a.split(',')[0].trim();
-    const th = S.settings.things[+i]; th.at = [...new Set([...keptAt(th), k])];
+    addItemPlace(S.settings.things[+i].id, a);
     touch(); refreshSheet(() => openItem(+i));
   },
-  'item-take'({ i, v }) { const th = S.settings.things[+i]; if (v === 'stay') { th.fixed = true; th.usually = false; } else delete th.fixed; touch(); refreshSheet(() => openItem(+i)); },
-  'item-usually'({ i }, el) { S.settings.things[+i].usually = el.checked; touch(); },
+  'item-take'({ i, v }) { setItemTake(S.settings.things[+i].id, v); touch(); refreshSheet(() => openItem(+i)); },
+  'item-usually'({ i }, el) { setItemUsually(S.settings.things[+i].id, el.checked); touch(); },
   'item-del'({ i }) {
-    const [th] = S.settings.things.splice(+i, 1);
-    for (const t of S.tasks) if (t.needs) { t.needs = t.needs.filter(n => n !== th.id); if (!t.needs.length) delete t.needs; }
-    for (const r of Object.values(S.eventRules || {})) if (r.bring) r.bring = r.bring.filter(x => x !== th.id);
+    deleteItem(S.settings.things[+i].id);
     touch(); closeSheet(); render();
   },
   'thing-add'() { S.settings.things.push({ id: 'thing-' + U.uid(), name: '', usually: false }); save(); render(); },
@@ -2259,7 +2243,7 @@ function onBind(e) {
     // iOS fires change while the wheel picker is still open: don't redraw (that closes it), just update the chips
     touch(); syncTaskChips(t); return;
   }
-  if (el.id === 'iname') { const th = S.settings.things[+el.dataset.i]; if (th && el.value.trim()) { th.name = el.value.trim(); save(); } return; }
+  if (el.id === 'iname') { const th = S.settings.things[+el.dataset.i]; if (th) renameItem(th.id, el.value); return; }
   if (el.classList?.contains('afterref')) {
     if (e.type !== 'change') return;
     const t = findTask(el.dataset.id); if (!t) return;
