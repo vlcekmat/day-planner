@@ -315,7 +315,7 @@ function handleHash() {
 // ───────────────────────── views ─────────────────────────
 function render() {
   const n = S.tasks.filter(t => !t.done && !t.habit).length;
-  $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['habits', ICONS.habits, 'Habits'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
+  $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['habits', ICONS.habits, 'Habits'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view === 'settings' || (view === 'today' && weekView);
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
