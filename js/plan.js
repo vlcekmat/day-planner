@@ -6,11 +6,11 @@ import { legOptions, pickOption, carAfter, geocode, km } from './travel.js';
 export const legPref = v => !v ? {} : typeof v === 'string' ? { mode: v } : v;
 
 const { MIN } = U;
-export const MEALS = [
-  { k: 'breakfast', name: 'Breakfast' },
-  { k: 'lunch', name: 'Lunch' },
-  { k: 'dinner', name: 'Dinner' },
-];
+const MEAL_NAMES = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
+/** Your meals, in the order of the day. Deleted built-in meals are kept as {deleted} so they don't come back. */
+export const mealList = () => Object.entries(S.settings.meals || {}).filter(([, c]) => c && !c.deleted)
+  .map(([k, c]) => ({ k, name: c.name || MEAL_NAMES[k] || 'Meal' }))
+  .sort((a, b) => (S.settings.meals[a.k].at || '').localeCompare(S.settings.meals[b.k].at || ''));
 const ONLINE_RE = /(https?:\/\/|www\.|zoom|teams|meet\.google|webex|skype|discord|online|hangouts?|facetime|\bcall\b)/i;
 
 export const locText = ev => (ev.location || '').replace(/\s*\n\s*/g, ', ').trim();
@@ -226,7 +226,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
 
   // meals
   const meals = [];
-  for (const m of MEALS) {
+  for (const m of mealList()) {
     const c = st.meals[m.k];
     if (!c?.on || d.meals[m.k] || history.some(b => b.meal === m.k)) continue;
     let winStart = U.at(key, c.from);

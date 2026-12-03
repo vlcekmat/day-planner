@@ -1,6 +1,6 @@
 import { S, save, saveNow, getDay, replaceAll } from './store.js';
 import * as U from './util.js';
-import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
+import { buildPlan, placeFor, locText, locKey, titleKey, mealList } from './plan.js';
 import { effortOf, freeGaps } from './planner.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
@@ -1103,7 +1103,7 @@ const prefDays = t => { const d = t.pref?.days; return !d ? [] : Array.isArray(d
 function refName(ref) {
   if (!ref) return '';
   const i = ref.indexOf(':'), k = i < 0 ? 'task' : ref.slice(0, i), id = i < 0 ? ref : ref.slice(i + 1);
-  if (k === 'meal') return MEALS.find(m => m.k === id)?.name || id;
+  if (k === 'meal') return mealList().find(m => m.k === id)?.name || id;
   if (k === 'ev') return id;
   if (k === 'cat') return 'any ' + (cats().find(c => c.id === id)?.name || '?') + ' task';
   return findTask(id)?.title || '?';
@@ -1113,7 +1113,7 @@ function refOptions(cur, selfId, { cats: withCats = false } = {}) {
   const others = S.tasks.filter(x => !x.done && x.id !== selfId);
   const opt = (v, l) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
   const evs = eventTitles();
-  return `<optgroup label="Meals">${MEALS.map(m => opt('meal:' + m.k, m.name)).join('')}</optgroup>
+  return `<optgroup label="Meals">${mealList().map(m => opt('meal:' + m.k, m.name)).join('')}</optgroup>
     ${evs.length ? `<optgroup label="Events">${evs.map(e => opt('ev:' + e, e)).join('')}</optgroup>` : ''}
     ${others.some(x => x.habit) ? `<optgroup label="Habits">${others.filter(x => x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
     ${others.some(x => !x.habit) ? `<optgroup label="Tasks">${others.filter(x => !x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
@@ -1472,7 +1472,7 @@ function itemUses(th) {
   const names = eventTitles();
   const evs = Object.entries(S.eventRules || {}).filter(([, r]) => r.bring?.includes(th.id)).map(([k]) => k.replace(/^title:/, ''))
     .map(k => names.find(x => U.norm(x) === k) || k.charAt(0).toUpperCase() + k.slice(1));
-  for (const m of MEALS) if (S.settings.meals[m.k]?.needs?.includes(th.id)) evs.push(m.name);
+  for (const m of mealList()) if (S.settings.meals[m.k]?.needs?.includes(th.id)) evs.push(m.name);
   return { tasks, evs };
 }
 function renderItems() {
@@ -1523,6 +1523,24 @@ function mealMore(k, c) {
   </details>`;
 }
 let mealOpen = null;
+/** One meal: name, when, how long, where and what it needs. */
+function openMeal(k) {
+  const c = S.settings.meals[k]; if (!c) return;
+  const bind = (path, val) => `data-bind="${path}" value="${esc(val)}"`;
+  const name = mealList().find(m => m.k === k)?.name || 'Meal', st = S.settings;
+  mealOpen = k;
+  openSheet(`<div class="mealedit"><p class="kind">Meal</p>
+    <input type="text" class="ttl-in" id="mealname" data-meal="${k}" value="${esc(name)}">
+    <label class="tog">Plan it every day<input type="checkbox" data-act="meal-on" data-k="${k}" ${c.on ? 'checked' : ''}></label>
+    <p class="lbl">When ${tip('Ideal is when the planner aims for. It never goes before Earliest or after Latest.')}</p>
+    <div class="three"><label>Earliest<input type="time" ${bind(`settings.meals.${k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${k}.to`, c.to)}></label></div>
+    <p class="lbl">How long</p>
+    <div class="chips">${[10, 15, 20, 30, 45, 60].map(m => `<button class="${+c.dur === m ? 'on' : ''}" data-act="meal-dur" data-k="${k}" data-m="${m}">${U.dur(m)}</button>`).join('')}</div>
+    ${mealMore(k, c).replace('<details class="mealmore"', '<details class="mealmore" open')}
+    <button class="danger" data-act="meal-del" data-k="${k}">Delete this meal</button></div>`);
+  void st;
+}
+function mealRefresh(k) { if (sheetOpen && $('#mealname')) refreshSheet(() => openMeal(k)); render(); }
 
 // ───────────────────────── settings ─────────────────────────
 let setPage = null;
@@ -1551,7 +1569,7 @@ function setSummary(k) {
   if (k === 'day') return `${st.dayStart}–${st.dayEnd} · get ready ${st.prepMin} min`;
   if (k === 'breaks') return `${st.breakMin} min between tasks · default task ${st.defaultTaskMin} min`;
   if (k === 'fun') return +st.funMin ? `${U.dur(+st.funMin)} from ${st.funFrom}` : 'Off';
-  if (k === 'meals') return MEALS.filter(m => st.meals[m.k]?.on).map(m => m.name).join(', ') || 'None';
+  if (k === 'meals') return mealList().filter(m => st.meals[m.k]?.on).map(m => m.name).join(', ') || 'None';
   if (k === 'look') return `${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[st.theme || 'auto']} · ${ACCENTS.find(a => a[0] === (st.accent || 'violet'))[1]}`;
   if (k === 'places') { const n = Object.keys(S.places).length; return n ? `${n} remembered` : 'None yet'; }
   if (k === 'data') return 'Export or restore';
@@ -1621,9 +1639,9 @@ function renderSettings() {
     fun: `<p class="muted small">If your task list has less fun than this, the planner keeps some time free for something you enjoy. 0 turns it off.</p>
         <div class="two"><label>Time for yourself per day (min)<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>`,
     meals: `
-    ${MEALS.map(m => { const c = st.meals[m.k]; return `<div class="meal">
-      <label class="tog"><b>${m.name}</b><input type="checkbox" data-bind="settings.meals.${m.k}.on" ${c.on ? 'checked' : ''}></label>
-      <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div>${mealMore(m.k, c)}</div>`; }).join('')}
+    <div class="setgrp">${mealList().map(m => { const c = st.meals[m.k]; return `<button class="setrow" data-act="meal-open" data-k="${m.k}" data-swipe="meal:${m.k}">
+      <span><b>${esc(m.name)}</b><small>${c.on ? `around ${esc(String(c.at).replace(/^0(?=\d:)/, ''))} · ${U.dur(+c.dur || 0)}` : 'Off'}</small></span><i>›</i></button>`; }).join('') || '<p class="muted small center">No meals planned.</p>'}</div>
+    <button class="addrow" data-act="meal-add">+ Add a meal</button>
   `,
     look: `<p class="lbl">Light or dark</p>
     <div class="seg">${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
@@ -1641,7 +1659,7 @@ function renderSettings() {
     <button class="primary" data-act="update">Reload latest version</button>`,
   };
   main.innerHTML = `<header class="top"><button class="nav" data-act="set-page" data-k="" aria-label="Back to settings">‹</button><div class="ttl left"><b>${SET_PAGES.find(x => x[0] === setPage)[1]}</b></div></header>
-    <section class="setpage">${pages[setPage]}</section>`;
+    <section class="setpage${['meals', 'places', 'look'].includes(setPage) ? ' bare' : ''}">${pages[setPage]}</section>`;
   if (setPage === 'app') latestVersion().then(v => { const el = $('#latest'); if (el) el.textContent = !v ? 'offline, can\'t check' : v === VERSION ? 'up to date' : `version ${v} is available`; });
   $('#importfile')?.addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -1862,18 +1880,27 @@ const act = {
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); wizStart('task'); },
+  'meal-open'({ k }) { openMeal(k); },
+  'meal-add'() {
+    const k = 'm' + Date.now().toString(36);
+    S.settings.meals[k] = { on: true, name: 'Snack', from: '15:00', at: '15:30', to: '17:00', dur: 15 };
+    touch(); save(); render(); openMeal(k); setTimeout(() => { const i = $('#mealname'); i?.focus(); i?.select(); }, 350);
+  },
+  'meal-dur'({ k, m }) { S.settings.meals[k].dur = +m; touch(); save(); mealRefresh(k); },
+  'meal-on'({ k }) { const c = S.settings.meals[k]; c.on = !c.on; touch(); save(); mealRefresh(k); },
+  'meal-del'({ k }) { closeSheet(); swipeDelete('meal:' + k); },
   'meal-where'({ k, p }) {
     const c = S.settings.meals[k]; mealOpen = k;
     if (!p) { delete c.where; delete c.whereMust; }
     else { const pl = p === 'home' ? { key: 'home', label: 'Home' } : knownPlaces().find(x => x.key === p); if (pl) c.where = { key: pl.key, label: pl.label }; }
-    touch(); keepScroll(render);
+    touch(); mealRefresh(k);
   },
-  'meal-must'({ k, v }) { const c = S.settings.meals[k]; c.whereMust = !!v; mealOpen = k; touch(); keepScroll(render); },
+  'meal-must'({ k, v }) { const c = S.settings.meals[k]; c.whereMust = !!v; mealOpen = k; touch(); mealRefresh(k); },
   'meal-need'({ k, id }) {
     const c = S.settings.meals[k], n = c.needs || [];
     c.needs = n.includes(id) ? n.filter(x => x !== id) : [...n, id];
     if (!c.needs.length) delete c.needs;
-    mealOpen = k; touch(); keepScroll(render);
+    mealOpen = k; touch(); mealRefresh(k);
   },
   tsplit({ id, v }) { const t = findTask(id); if (!v) delete t.split; else t.split = v === 'no' ? 'no' : +v; touch(); refreshTaskEdit(t); },
   tpref({ id, k, v }) {
@@ -2169,6 +2196,14 @@ function swipeDelete(what) {
   if (kind === 'task') { const t = findTask(id); if (!t) return; name = t.title; S.tasks = S.tasks.filter(x => x !== t); }
   else if (kind === 'item') { name = S.settings.things[+id]?.name || 'Item'; act['item-del']({ i: id }); }
   else if (kind === 'place') { name = 'Place'; act['place-del']({ k: id }); }
+  else if (kind === 'meal') {
+    const c = S.settings.meals[id]; if (!c) return; name = mealList().find(m => m.k === id)?.name || 'Meal';
+    const before = JSON.stringify(c);
+    if (/^(breakfast|lunch|dinner)$/.test(id)) c.deleted = true; else delete S.settings.meals[id]; // built-in ones stay as "deleted" so defaults don't bring them back
+    touch(); save(); render();
+    toast(`“${name}” deleted`, { label: 'Undo', fn: () => { S.settings.meals[id] = JSON.parse(before); touch(); save(); render(); } });
+    return;
+  }
   touch(); save(); render();
   toast(`${name ? `“${name}” deleted` : 'Deleted'}`, { label: 'Undo', fn: () => {
     const o = JSON.parse(snap); S.tasks = o.tasks; S.settings.things = o.things; S.eventRules = o.rules; S.places = o.places; S.placeOptions = o.opts;
@@ -2186,7 +2221,7 @@ addEventListener('pointermove', ev => {
   const dx = ev.clientX - swipe.x0, dy = ev.clientY - swipe.y0;
   if (!swipe.on) {
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // scrolling
-    const canEdit = /^(task|item):/.test(swipe.el.dataset.swipe);
+    const canEdit = /^(task|item|meal):/.test(swipe.el.dataset.swipe);
     if ((dx < -12 || (dx > 12 && canEdit)) && Math.abs(dx) > Math.abs(dy) * 1.4) {
       swipe.on = true; swipe.dir = dx < 0 ? -1 : 1;
       const el = swipe.el, host = el.parentElement;
@@ -2216,7 +2251,7 @@ const swipeEnd = () => {
     if (s0.dx > w * 0.25) {
       const [kind, id] = [el.dataset.swipe.split(':')[0], el.dataset.swipe.slice(el.dataset.swipe.indexOf(':') + 1)];
       navigator.vibrate?.(10);
-      if (kind === 'task') { const t = findTask(id); if (t) openTaskEdit(t); } else if (kind === 'item') openItem(+id);
+      if (kind === 'task') { const t = findTask(id); if (t) openTaskEdit(t); } else if (kind === 'item') openItem(+id); else if (kind === 'meal') openMeal(id);
     }
     return;
   }
@@ -2442,12 +2477,14 @@ function onBind(e) {
     touch(); return;
   }
   if (el.id === 'ttitle') { const t = findTask(el.dataset.id); if (t && el.value.trim()) { t.title = el.value.trim(); touch(); } return; }
+  if (el.id === 'mealname') { const c = S.settings.meals[el.dataset.meal]; if (c && el.value.trim()) { c.name = el.value.trim(); touch(); save(); if (e.type === 'change') render(); } return; }
   const path = el.dataset?.bind; if (!path) return;
   let v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number') v = el.value === '' ? 0 : +el.value;
   setPath(path, v);
   if (path.startsWith('settings.')) dirty = true;
   save();
+  if (path.startsWith('settings.meals.') && e.type === 'change') render(); // keep the meal list's summaries current
 }
 document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
