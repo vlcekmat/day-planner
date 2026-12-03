@@ -1615,6 +1615,11 @@ function mealRefresh(k) { if (sheetOpen && $('#mealname')) refreshSheet(() => op
 
 // ───────────────────────── settings ─────────────────────────
 let setPage = null;
+// [id, name, preview colours light, preview colours dark] (background, card, line)
+const STYLES = [['minimal', 'Minimal', ['#f4f3f8', '#fff', '#e4e2ec'], ['#111015', '#1d1b24', '#2e2b38']],
+  ['tinted', 'Tinted', ['color-mix(in srgb, var(--accent-l) 9%, #f6f5fa)', '#fff', 'color-mix(in srgb, var(--accent-l) 14%, #e6e4ee)'], ['color-mix(in srgb, var(--accent-d) 12%, #0e0d12)', 'color-mix(in srgb, var(--accent-d) 12%, #1a1920)', 'color-mix(in srgb, var(--accent-d) 18%, #2a2833)']],
+  ['paper', 'Paper', ['#f4efe6', '#fffcf6', '#e5ddcf'], ['#171512', '#221f1b', '#35302a']],
+  ['contrast', 'Contrast', ['#fff', '#fff', '#d4d4da'], ['#000', '#0d0d0f', '#2c2c31']]];
 const ACCENTS = [['violet', 'Violet', '#5b4cf0'], ['blue', 'Blue', '#2f6fec'], ['teal', 'Teal', '#0f8f87'], ['green', 'Green', '#1f9d55'],
   ['orange', 'Orange', '#dc6414'], ['pink', 'Pink', '#d6337a'], ['graphite', 'Graphite', '#474656']];
 /** Light/dark and accent colour from Settings > Appearance. */
@@ -1625,7 +1630,10 @@ function applyTheme() {
   if (!st.accent || st.accent === 'violet') delete root.dataset.accent; else root.dataset.accent = st.accent;
   // the phone's status bar follows the page background
   const dark = mode === 'dark' || (mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.setAttribute('content', dark ? '#111015' : '#f4f3f8'); m.removeAttribute('media'); });
+  if (dark) root.dataset.dark = ''; else delete root.dataset.dark;
+  if (!st.style || st.style === 'minimal') delete root.dataset.style; else root.dataset.style = st.style;
+  const bg = getComputedStyle(root).backgroundColor || getComputedStyle(document.body || root).getPropertyValue('--bg');
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.setAttribute('content', bg && bg !== 'rgba(0, 0, 0, 0)' ? bg : dark ? '#111015' : '#f4f3f8'); m.removeAttribute('media'); });
 }
 applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
@@ -1714,8 +1722,11 @@ function renderSettings() {
       <span><b>${esc(m.name)}</b><small>${c.on ? `around ${esc(String(c.at).replace(/^0(?=\d:)/, ''))} · ${U.dur(+c.dur || 0)}` : 'Off'}</small></span><i>›</i></button>`; }).join('') || '<p class="muted small center">No meals planned.</p>'}</div>
     <button class="addrow" data-act="meal-add">+ Add a meal</button>
   `,
-    look: `<p class="lbl">Light or dark</p>
-    <div class="seg">${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
+    look: `<p class="lbl">Style</p>
+    <div class="styles">${STYLES.map(([v, l, lt, dk]) => { const [b, p2, ln] = document.documentElement.hasAttribute('data-dark') ? dk : lt;
+      return `<button class="${(st.style || 'minimal') === v ? 'on' : ''}" data-act="look-style" data-v="${v}"><span class="pv" style="--pb:${b};--pp:${p2};--pl:${ln}"><i></i><i></i><i></i></span>${l}</button>`; }).join('')}</div>
+    <p class="lbl">Light or dark</p>
+    <div class="seg" data-noi18n>${(lang() === 'cs' ? [['auto', 'Automaticky'], ['light', 'Světlý'], ['dark', 'Tmavý']] : [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]).map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
     <p class="muted small">Automatic follows your phone.</p>
     <p class="lbl">Language</p>
     <div class="seg" data-noi18n>${[['auto', 'Automatic'], ['en', 'English'], ['cs', 'Čeština']].map(([v, l]) => `<button class="${(st.lang || 'auto') === v ? 'on' : ''}" data-act="look-lang" data-v="${v}">${v === 'auto' ? (lang() === 'cs' ? 'Automaticky' : 'Automatic') : l}</button>`).join('')}</div>
@@ -2195,6 +2206,7 @@ const act = {
     if (!S.settings.things.some(x => x.id === id)) S.settings.things.push({ id, name, usually: false });
     save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
+  'look-style'({ v }) { S.settings.style = v; save(); applyTheme(); render(); },
   'look-mode'({ v }) { S.settings.theme = v; save(); applyTheme(); render(); },
   undo() {
     clearTimeout(settleT); settle(); // anything not yet recorded counts as the last change

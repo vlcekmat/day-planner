@@ -142,7 +142,7 @@ const CS = {
   'Moved. Change it again any time.': 'Přesunuto. Kdykoli to můžete změnit.', 'Backup restored': 'Záloha obnovena', 'That file is not a valid backup': 'Tento soubor není platná záloha',
   'Set your home address in Settings first': 'Nejdřív nastavte adresu domova v Nastavení', 'Type an address first': 'Nejdřív napište adresu', 'Type an address': 'Napište adresu',
   'Paste a key first': 'Nejdřív vložte klíč', 'No events found in that text': 'V textu nebyly nalezeny žádné události', 'No extra time': 'Bez rezervy',
-  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Undone': 'Vráceno',
+  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Style': 'Styl', 'Minimal': 'Minimalistický', 'Tinted': 'Tónovaný', 'Paper': 'Papír', 'Contrast': 'Kontrastní', 'Undone': 'Vráceno',
   // more, found while walking through the app in Czech
   'Where:': 'Kde:', 'Eat meals': 'Jíst', 'Do tasks': 'Dělat úkoly', 'Skip this event': 'Vynechat tuto událost', '✓ Done': '✓ Hotovo', '✓ Eaten': '✓ Snědeno',
   'Edit task…': 'Upravit úkol…', 'Errands': 'Pochůzky', 'Work': 'Práce', 'Personal': 'Osobní', 'Several days': 'Více dní', 'Early meeting': 'Brzká schůzka',
