@@ -548,7 +548,7 @@ function addTasks(text, opts = {}) {
         spread = true; perDay = Math.round(parseFloat(n.replace(',', '.')) * (u.toLowerCase() === 'h' ? 60 : 1)); return sp;
       })
       .replace(/(^|\s)(?:spread|daily)(?=\s|$)/iu, (_, sp) => { spread = true; return sp; })
-      .replace(/(^|\s)(?:ideally |preferably )?(?:in the |at )(morning|midday|noon|afternoon|evening|night)(?=\s|$)/iu, (_, sp, w) => { pref = { tod: { noon: 'midday', night: 'evening' }[w.toLowerCase()] || w.toLowerCase() }; return sp; })
+      .replace(/(^|\s)(?:ideally |preferably )?(?:in the |at )(morning|midday|noon|afternoon|evening|night)(?=\s|$)/iu, (_, sp, w) => { pref = { tod: [{ noon: 'midday', night: 'evening' }[w.toLowerCase()] || w.toLowerCase()] }; return sp; })
       .replace(/(^|\s)(?:every ?day|daily habit|habit)(?=\s|$)/iu, (_, sp) => { habit ||= {}; return sp; })
       .replace(/(^|\s)(?:before bed|at bedtime|evening routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'bed' }; return sp; })
       .replace(/(^|\s)(?:after waking( up)?|after wake ?up|morning routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'wake' }; return sp; })
@@ -793,10 +793,12 @@ const editing = () => sheetOpen && !!$('#ttitle');
 const TOD = [['', 'Any time'], ['morning', 'Morning'], ['midday', 'Midday'], ['afternoon', 'Afternoon'], ['evening', 'Evening']];
 const editOpen = new Set();
 document.addEventListener('toggle', e => { const g = e.target.dataset?.g; if (g) e.target.open ? editOpen.add(g) : editOpen.delete(g); }, true);
+const prefTod = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) ? v : [v]; };
+const prefDays = t => { const d = t.pref?.days; return !d ? [] : Array.isArray(d) ? d : d === 'we' ? [0, 6] : [1, 2, 3, 4, 5]; };
 function prefText(t) {
-  const p = t.pref || {}, out = [];
-  if (p.tod) out.push('ideally ' + TOD.find(([v]) => v === p.tod)[1].toLowerCase());
-  if (p.days) out.push(p.days === 'we' ? 'ideally weekends' : 'ideally weekdays');
+  const out = [], tod = prefTod(t), d = prefDays(t);
+  if (tod.length) out.push('ideally ' + TOD.filter(([v]) => tod.includes(v)).map(([, l]) => l.toLowerCase()).join(' or '));
+  if (d.length) out.push('ideally ' + daysText({ days: d }));
   return out;
 }
 let editId = null;
@@ -846,9 +848,10 @@ function openTaskEdit(t) {
 
     ${grp('pref', 'Preferences', prefSum, `
       <p class="lbl">Time of day</p>
-      <div class="chips">${TOD.map(([v, l]) => `<button class="${(t.pref?.tod || '') === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="tod" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="chips">${TOD.map(([v, l]) => `<button class="${v ? (prefTod(t).includes(v) ? 'on' : '') : (!prefTod(t).length ? 'on' : '')}" data-act="tpref" data-id="${id}" data-k="tod" data-v="${v}">${l}</button>`).join('')}</div>
       <p class="lbl">Days</p>
-      <div class="chips">${[['', 'Any day'], ['wd', 'Weekdays'], ['we', 'Weekends']].map(([v, l]) => `<button class="${(t.pref?.days || '') === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="days" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...prefDays(t)].sort().join() === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="days" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="chips days">${DAYS.map(([v, l]) => `<button class="${prefDays(t).includes(v) ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="day1" data-v="${v}">${l}</button>`).join('')}</div>
       <p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back.")}</p>
       ${effort}
       <p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or a task to do it alongside (e.g. a podcast while cleaning).')}</p>
@@ -1252,7 +1255,11 @@ const act = {
   },
   tpref({ id, k, v }) {
     const t = findTask(id); t.pref ||= {};
-    if (v) t.pref[k] = v; else delete t.pref[k];
+    const toggle = (a, x) => a.includes(x) ? a.filter(y => y !== x) : [...a, x];
+    if (k === 'tod') t.pref.tod = v ? toggle(prefTod(t), v) : [];
+    else if (k === 'days') t.pref.days = v ? v.split(',').map(Number) : [];
+    else if (k === 'day1') t.pref.days = toggle(prefDays(t), +v);
+    for (const x of ['tod', 'days']) if (!t.pref[x]?.length) delete t.pref[x];
     if (!Object.keys(t.pref).length) delete t.pref;
     touch(); refreshTaskEdit(t);
   },

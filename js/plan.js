@@ -294,12 +294,14 @@ export async function buildPlan(key, progress = () => {}) {
   };
   // soft preferences: a preferred day coming up soon (and before any deadline) is worth waiting for
   const PREF_DAYS = { wd: [1, 2, 3, 4, 5], we: [0, 6] };
-  const offDay = t => t.pref?.days && !PREF_DAYS[t.pref.days].includes(weekday);
+  const prefDays = t => { const d = t.pref?.days; return !d ? null : Array.isArray(d) ? (d.length ? d : null) : PREF_DAYS[d]; };
+  const prefTods = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) ? v : [v]; };
+  const offDay = t => !!prefDays(t) && !prefDays(t).includes(weekday);
   const waitForPrefDay = t => {
     if (t.habit || !offDay(t) || t.first) return false;
     for (let i = 1; i <= 6; i++) {
       const k = U.addDays(key, i);
-      if (PREF_DAYS[t.pref.days].includes(new Date(U.at(k, '12:00')).getDay())) return !t.due || t.due >= k;
+      if (prefDays(t).includes(new Date(U.at(k, '12:00')).getDay())) return !t.due || t.due >= k;
     }
     return false;
   };
@@ -325,7 +327,7 @@ export async function buildPlan(key, progress = () => {}) {
       if (hw === 'bed') { w.winStart = Math.max(w.winStart, dayEnd - 90 * MIN); hx.late = true; }
       if (hw === 'home') { w.winStart = Math.max(w.winStart, homeAt); w.winEnd = Math.min(w.winEnd, homeAt + 60 * MIN); }
       if (hw === 'after') hx.follows = followIds(t);
-      if (t.pref?.tod) { hx.prefStart = U.at(key, TOD[t.pref.tod][0]); hx.prefEnd = U.at(key, TOD[t.pref.tod][1]); }
+      if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
       return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
