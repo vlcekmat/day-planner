@@ -203,7 +203,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     const whole = inPref || rested || gs.find(fitsW);
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap
-    const preferSplit = split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3;
+    const preferSplit = !inPref && split && split.rem <= 0 && t.prio > 0 && whole && split.chunks[0][0] < whole.start - 2 * 3600e3; // your preferred time wins
     if (whole && !preferSplit) { place(t, whole.start, t.remaining); continue; }
     if (!split) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN }); continue; }
     split.chunks.forEach(([st, len], i) => place(t, st, len, i + 1));
