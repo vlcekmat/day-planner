@@ -594,7 +594,20 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
 
   return {
     blocks, planStart, dayEnd, questions, warnings: [...new Set([...warnings, ...res.warnings])],
-    unplaced: res.unplaced, bring: [...bringTop], wake, wakeAt, bedAt: dayEnd, allDay: d.events.filter(e => e.allDay).map(e => e.title),
+    unplaced: res.unplaced, bring: [...bringTop], wake, unblocks: (() => {
+      // moments a blocked task becomes available today, to show on the timeline
+      const out = [];
+      for (const t of S.tasks) {
+        const b = t.block; if (!b || t.done) continue;
+        if (b.kind === 'until' && (b.until || today) === key && b.untilTime) out.push({ at: U.at(key, b.untilTime), title: t.title, id: t.id });
+        if (b.kind === 'task') {
+          const pre = res.blocks.filter(x => x.type === 'task' && x.taskId === b.task);
+          const dep = S.tasks.find(x => x.id === b.task);
+          if (pre.length && dep) out.push({ at: Math.max(...pre.map(x => x.end)), title: t.title, id: t.id, after: dep.title });
+        }
+      }
+      return out.filter(u => u.at >= dayStart && u.at <= dayEnd).sort((a, c) => a.at - c.at);
+    })(), wakeAt, bedAt: dayEnd, allDay: d.events.filter(e => e.allDay).map(e => e.title),
     createdAt: now, origin: origin?.label || null, zones,
   };
 }

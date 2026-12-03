@@ -404,3 +404,6 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .better ul { margin: 6px 0 10px; padding-left: 18px; font-size: 14px; }
 .better.note { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 .better.note > b { color: var(--accent); }
+.daymark.unblock { color: var(--meal); cursor: pointer; }
+.daymark.unblock span { color: var(--meal); }
+.daymark.unblock::after { background: color-mix(in srgb, var(--meal) 50%, transparent); height: 2px; border-radius: 1px; }

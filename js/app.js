@@ -378,6 +378,8 @@ function renderToday() {
   const mark = (cls, label, t) => `<div class="daymark ${cls}"><span>${U.fmt(t)}</span>${label}</div>`;
   if (p.wakeAt && !p.wake && (!blocks[0] || p.wakeAt <= blocks[0].start) && p.wakeAt >= (isToday ? now - 3 * 3600e3 : 0)) h += mark('wake', 'Wake up', p.wakeAt);
   let bedShown = false;
+  const unb = [...(p.unblocks || [])];
+  const unbMark = u => `<div class="daymark unblock" data-act="edit-task" data-id="${u.id}"><span>${U.fmt(u.at)}</span>${esc(u.title)} ${u.after ? `can start (${esc(u.after)} done)` : 'unblocked'}</div>`;
   const stack = [];
   const close = () => { const top = stack.pop(); h += `<div class="span-end"><span>${esc(top.title)} until ${U.fmt(top.end)}</span></div></div>`; };
   blocks.forEach((b, i) => {
@@ -385,12 +387,14 @@ function renderToday() {
     if (!bedShown && p.bedAt && b.start >= p.bedAt && !stack.length) { h += mark('bed', 'Bedtime', p.bedAt); bedShown = true; }
     if (!nowPlaced && b.start > now) { h += nowLine(); nowPlaced = true; }
     if (cursor != null && b.start - cursor >= 10 * MIN && !b.skip) h += `<div class="free"><span>${U.fmt(cursor)}</span>Free · ${U.dur((b.start - cursor) / MIN)}</div>`;
+    while (unb.length && unb[0].at <= b.start && !stack.length) h += unbMark(unb.shift());
     const host = stack.length < 2 && isHost(b, i);
     h += blockRow(b, now, host);
     if (host) { stack.push(b); h += `<div class="inside" style="--c:${railColor(b)}">`; }
     if (!b.skip) cursor = Math.max(cursor ?? b.end, b.end);
   });
   while (stack.length) close();
+  while (unb.length) h += unbMark(unb.shift());
   if (!bedShown && p.bedAt) h += mark('bed', 'Bedtime', p.bedAt);
   if (!nowPlaced && now < (p.dayEnd || 0) + 3 * 3600e3) h += nowLine();
   if (!p.blocks.length) h += `<p class="muted center">Nothing planned. Add tasks or events with the + button</p>`;
