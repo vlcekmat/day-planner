@@ -209,7 +209,7 @@ function handleHash() {
 
 // ───────────────────────── views ─────────────────────────
 function render() {
-  const n = S.tasks.filter(t => !t.done).length;
+  const n = S.tasks.filter(t => !t.done && !t.habit).length;
   $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view !== 'today';
@@ -531,7 +531,7 @@ function constraintText(t) {
   return parts;
 }
 
-function addTasks(text) {
+function addTasks(text, opts = {}) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
     let days = null, evRel = null, duringEv = null, habit = null;
@@ -577,12 +577,13 @@ function addTasks(text) {
       if (pl) { where = pl; return sp; }
       const id = low.replace(/[^\p{L}\p{N}]+/gu, '-');
       S.settings.things.push({ id, name: tag[0].toUpperCase() + tag.slice(1), usually: false });
-      toast(`New thing “${tag}” added — see Settings`);
+      toast(`New item “${tag}” added, see Items`);
       needs.push(id); return sp;
     });
     const l = U.parseTaskLine(line);
     if (!l) continue;
-    const min = l.min || +S.settings.defaultTaskMin || 30;
+    const min = l.min || (opts.asHabit ? 10 : +S.settings.defaultTaskMin || 30);
+    if (opts.asHabit) habit ||= {};
     const curFilter = taskView().filter;
     if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
     S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
@@ -692,7 +693,6 @@ function renderTasks() {
   const today = U.todayKey(), tv = taskView();
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
   const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'due' ? dueSoon(t) : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
-  const habits = S.tasks.filter(t => t.habit && !t.done && pass(t));
   const doneToday = id => !!S.days[today]?.habits?.[id];
   const open = S.tasks.filter(t => !t.done && !t.habit);
   const active = open.filter(t => !isLater(t) && !blockedNow(t));
@@ -728,13 +728,25 @@ function renderTasks() {
   const count = f => active.filter(f).length;
   const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ['due', 'Due soon', count(dueSoon)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
+  const modeSeg = `<div class="seg mode">${[['tasks', 'Tasks'], ['habits', 'Habits']].map(([v, l]) => `<button class="${(tv.mode || 'tasks') === v ? 'on' : ''}" data-act="tmode" data-v="${v}">${l}</button>`).join('')}</div>`;
+  if (tv.mode === 'habits') {
+    const all = S.tasks.filter(t => t.habit && !t.done);
+    const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
+    main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t.id)).length} of ${all.length} done today</small></div></header>
+      ${modeSeg}
+      <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a habit" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip('<b>5m</b> time needed<br><b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekdays</b>, <b>weekend</b>, <b>after gym</b>')}</div>
+      ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => (t.habit.when || '') === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
+    const ta = $('#newtask');
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
+    return;
+  }
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
+    ${modeSeg}
     <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>habit</b>, <b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
     ${body}
-    ${habits.length ? `<section class="tgroup"><h4>Habits<small>${habits.filter(t => doneToday(t.id)).length} of ${habits.length} done today</small></h4><ul class="tasks">${habits.map(row).join('')}</ul></section>` : ''}
     ${later.length ? section('Later', later) : ''}
     ${blocked.length ? section('Blocked', blocked) : ''}
     ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
@@ -1170,7 +1182,7 @@ const act = {
   // tasks
   addtask() {
     const ta = $('#newtask') || $('#qtask'); if (!ta) return;
-    const n = addTasks(ta.value);
+    const n = addTasks(ta.value, { asHabit: view === 'tasks' && taskView().mode === 'habits' });
     ta.value = ''; ta.style.height = '';
     if (!n) return;
     if (view === 'tasks') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
@@ -1211,6 +1223,7 @@ const act = {
   },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
   thwhen({ id, v }) { const t = findTask(id); t.habit = { ...(t.habit || {}), when: v || undefined }; if (v !== 'after') delete t.habit.after; touch(); refreshTaskEdit(t); },
+  tmode({ v }) { taskView().mode = v; save(); render(); },
   tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },
   tday1({ id, v }) {
     const t = findTask(id), n = +v, d = t.days || [];

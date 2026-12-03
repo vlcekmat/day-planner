@@ -347,3 +347,4 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .mealmore summary::before { content: '›'; display: inline-block; width: 14px; transition: transform .15s; }
 .mealmore[open] summary::before { transform: rotate(90deg); }
 .mealmore .seg { margin-top: 6px; }
+.seg.mode { margin: 0 0 10px; }
