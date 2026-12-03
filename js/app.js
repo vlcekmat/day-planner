@@ -397,6 +397,22 @@ function weekStrip() {
   const nm = k => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, { weekday: 'narrow' });
   return `<div class="wstrip" id="wstrip" data-week="${w0}" data-i="${idx}" style="--i:${idx}"><i class="wcur"></i>${days.map(k => `<button class="${k === today ? 'tday' : ''}${k === curDay ? ' on' : ''}" data-act="goday" data-k="${k}" ${k < today ? 'disabled' : ''}><small>${esc(nm(k))}</small><b>${+k.slice(8)}</b></button>`).join('')}</div>`;
 }
+/** Draw the day but keep the week strip itself: replacing it would cut the marker's slide short
+ *  (the plan redraws several times while a new day loads). */
+function paintDay(h) {
+  const i = h.indexOf('<div class="wstrip"'), j = h.indexOf('<div id="daybody">');
+  const old = $('#wstrip'), head = main.querySelector(':scope > header.top'), body = $('#daybody');
+  const tmp = document.createElement('div'); tmp.innerHTML = h.slice(i, j); const nw = tmp.firstElementChild;
+  if (i < 0 || j < 0 || !nw || !old || !head || !body || old.parentElement !== main || old.dataset.week !== nw.dataset.week) {
+    main.innerHTML = h + '</div>'; stripSlide(); return;
+  }
+  head.outerHTML = h.slice(0, i);
+  const nb = nw.querySelectorAll('button');
+  old.querySelectorAll('button').forEach((b, n) => { b.className = nb[n].className; b.disabled = nb[n].disabled; });
+  old.dataset.i = nw.dataset.i; old.classList.remove('still'); old.style.setProperty('--i', nw.dataset.i); // slides on from wherever it is
+  stripFrom = { week: old.dataset.week, pos: +nw.dataset.i };
+  body.outerHTML = h.slice(j) + '</div>';
+}
 /** After a redraw, start the marker where it was and let it slide to the new day. */
 function stripSlide() {
   const el = $('#wstrip'); if (!el) return;
@@ -432,7 +448,7 @@ function renderToday() {
       <p class="muted">${nEv} event${nEv === 1 ? '' : 's'} in your calendar</p>
       <button class="primary" data-act="replan">Plan ${isToday ? 'my day' : esc(U.dayLabel(curDay).toLowerCase())}</button>
       ${hasFeeds() ? '' : tip('Connect your Apple Calendar in Settings and your events appear here automatically.')}</div>`;
-    main.innerHTML = h + '</div>'; stripSlide(); return;
+    paintDay(h); return;
   }
 
   // one change per row: what, and from when to when
@@ -493,7 +509,7 @@ function renderToday() {
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
   h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}</p>`;
-  main.innerHTML = h + '</div>'; stripSlide();
+  paintDay(h);
   if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
 }
 
@@ -2287,6 +2303,9 @@ const pagerEnd = () => {
   }
   pg.style.transition = 'transform .16s cubic-bezier(.4,0,1,1), opacity .16s linear';
   pg.style.transform = `translateX(${-dir * w * 0.45}px)`; pg.style.opacity = '0';
+  // the marker heads for the new day right away, while the day itself loads
+  const ni = ws ? +ws.dataset.i + dir : -1;
+  if (ws && ni >= 0 && ni <= 6) { ws.classList.remove('still'); ws.style.setProperty('--i', ni); stripFrom = { week: ws.dataset.week, pos: ni }; }
   setTimeout(() => {
     pg.style.transition = 'none'; pg.style.transform = ''; pg.style.opacity = '';
     pagedIn = true; act.day({ n: dir });
