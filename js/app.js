@@ -9,6 +9,7 @@ import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
+import { setPath, addMeal, deleteMeal } from './settings.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
@@ -1479,12 +1480,6 @@ function renderSettings() {
   });
 }
 
-function setPath(path, val) {
-  const parts = path.split('.');
-  let o = S;
-  for (const p of parts.slice(0, -1)) o = o[p];
-  o[parts.at(-1)] = val;
-}
 
 function openAddEvent() {
   const now = new Date(U.ceil5(Date.now() + 30 * MIN));
@@ -1644,8 +1639,7 @@ const act = {
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); wizStart('task'); },
   'meal-open'({ k }) { openMeal(k); },
   'meal-add'() {
-    const k = 'm' + Date.now().toString(36);
-    S.settings.meals[k] = { on: true, name: 'Snack', from: '15:00', at: '15:30', to: '17:00', dur: 15 };
+    const k = addMeal();
     touch(); save(); render(); openMeal(k); setTimeout(() => { const i = $('#mealname'); i?.focus(); i?.select(); }, 350);
   },
   'meal-dur'({ k, m }) { S.settings.meals[k].dur = +m; touch(); save(); mealRefresh(k); },
@@ -1968,9 +1962,9 @@ function swipeDelete(what) {
   else if (kind === 'item') { name = S.settings.things[+id]?.name || 'Item'; act['item-del']({ i: id }); }
   else if (kind === 'place') { name = 'Place'; act['place-del']({ k: id }); }
   else if (kind === 'meal') {
-    const c = S.settings.meals[id]; if (!c) return; name = mealList().find(m => m.k === id)?.name || 'Meal';
+    const c = S.settings.meals[id]; if (!c) return;
     const before = JSON.stringify(c);
-    if (/^(breakfast|lunch|dinner)$/.test(id)) c.deleted = true; else delete S.settings.meals[id]; // built-in ones stay as "deleted" so defaults don't bring them back
+    name = deleteMeal(id);
     touch(); save(); render();
     toast(`“${name}” deleted`, { label: 'Undo', fn: () => { S.settings.meals[id] = JSON.parse(before); touch(); save(); render(); } });
     return;
