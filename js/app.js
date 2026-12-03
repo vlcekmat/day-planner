@@ -529,6 +529,7 @@ function constraintText(t) {
   const parts = [];
   if (t.habit) parts.push(habitText(t, t._occ));
   parts.push(...prefText(t));
+  if (t.afterRef?.must) parts.push('only after ' + refName(t.afterRef.ref));
   if (daysText(t)) parts.push(daysText(t));
   if (t.evRel) parts.push(`${t.evRel.when} ${t.evRel.title}`);
   if (t.duringEv?.length) parts.push('during ' + t.duringEv.join(', '));
@@ -802,10 +803,26 @@ const editOpen = new Set();
 document.addEventListener('toggle', e => { const g = e.target.dataset?.g; if (g) e.target.open ? editOpen.add(g) : editOpen.delete(g); }, true);
 const prefTod = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) ? v : [v]; };
 const prefDays = t => { const d = t.pref?.days; return !d ? [] : Array.isArray(d) ? d : d === 'we' ? [0, 6] : [1, 2, 3, 4, 5]; };
+function refName(ref) {
+  if (!ref) return '';
+  const [k, id] = ref.split(':');
+  return k === 'meal' ? (MEALS.find(m => m.k === id)?.name || id) : findTask(id)?.title || '?';
+}
+/** A picker for "after a task / habit / meal". */
+function afterSelect(t, must) {
+  const cur = t.afterRef && !!t.afterRef.must === must ? t.afterRef.ref : '';
+  const others = S.tasks.filter(x => !x.done && x.id !== t.id);
+  const opt = (v, l) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
+  return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}">${opt('', must ? 'Only after: nothing' : 'Ideally after: nothing')}
+    <optgroup label="Meals">${MEALS.map(m => opt('meal:' + m.k, m.name)).join('')}</optgroup>
+    ${others.some(x => x.habit) ? `<optgroup label="Habits">${others.filter(x => x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}
+    ${others.some(x => !x.habit) ? `<optgroup label="Tasks">${others.filter(x => !x.habit).map(x => opt('task:' + x.id, x.title)).join('')}</optgroup>` : ''}</select>`;
+}
 function prefText(t) {
   const out = [], tod = prefTod(t), d = prefDays(t);
   if (tod.length) out.push('ideally ' + TOD.filter(([v]) => tod.includes(v)).map(([, l]) => l.toLowerCase()).join(' or '));
   if (d.length) out.push('ideally ' + daysText({ days: d }));
+  if (t.afterRef && !t.afterRef.must) out.push('ideally after ' + refName(t.afterRef.ref));
   return out;
 }
 let editId = null;
@@ -821,7 +838,7 @@ function openTaskEdit(t) {
   const dur = [...(t.duringEv || []), ...(t.withTask ? ['with ' + (findTask(t.withTask)?.title || '?')] : [])];
   const prefSum = [...prefText(t), effTxt && effTxt.toLowerCase(), dur.length ? 'during ' + dur.join(', ') : ''].filter(Boolean).join(' · ');
   const ruleSum = [t.after && 'from ' + t.after, t.before && 'by ' + t.before, t.onDay && 'on ' + U.dayLabel(t.onDay), daysText(t),
-    t.evRel && `${t.evRel.when} ${t.evRel.title}`, w && 'at ' + w.label, ...(t.needs || []).map(n => (S.settings.things || []).find(x => x.id === n)?.name).filter(Boolean),
+    t.evRel && `${t.evRel.when} ${t.evRel.title}`, t.afterRef?.must && 'only after ' + refName(t.afterRef.ref), w && 'at ' + w.label, ...(t.needs || []).map(n => (S.settings.things || []).find(x => x.id === n)?.name).filter(Boolean),
     t.block && blockText(t)].filter(Boolean).join(' · ');
   const dueSum = [t.due && dueText(t), t.spread && perDayText(t)].filter(Boolean).join(' · ');
 
@@ -859,6 +876,8 @@ function openTaskEdit(t) {
       <p class="lbl">Days</p>
       <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...prefDays(t)].sort().join() === v ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="days" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="chips days">${DAYS.map(([v, l]) => `<button class="${prefDays(t).includes(v) ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="day1" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">After</p>
+      ${afterSelect(t, false)}
       <p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back.")}</p>
       ${effort}
       <p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or a task to do it alongside (e.g. a podcast while cleaning).')}</p>
@@ -874,6 +893,8 @@ function openTaskEdit(t) {
       <p class="lbl">Days</p>
       <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...(t.days || [])].sort().join() === v ? 'on' : ''}" data-act="tdays" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">After a task, habit or meal ${tip("Never planned before it. If it isn't planned that day, this waits.")}</p>
+      ${afterSelect(t, true)}
       <p class="lbl">Around an event ${tip('E.g. after Gym, or before Work. Only planned on days with that event.')}</p>
       <div class="chips">${[['', 'No'], ['after', 'After'], ['before', 'Before']].map(([v, l]) => `<button class="${(t.evRel?.when || '') === v ? 'on' : ''}" data-act="tevrel" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
       ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
@@ -1508,6 +1529,13 @@ function onBind(e) {
     touch(); syncTaskChips(t); return;
   }
   if (el.id === 'iname') { const th = S.settings.things[+el.dataset.i]; if (th && el.value.trim()) { th.name = el.value.trim(); save(); } return; }
+  if (el.classList?.contains('afterref')) {
+    if (e.type !== 'change') return;
+    const t = findTask(el.dataset.id); if (!t) return;
+    if (el.value) t.afterRef = { ref: el.value, must: !!el.dataset.must };
+    else if (t.afterRef && !!t.afterRef.must === !!el.dataset.must) delete t.afterRef;
+    touch(); refreshTaskEdit(t); return;
+  }
   if (el.id === 'thafter') { if (e.type !== 'change') return; const t = findTask(el.dataset.id); if (t?.habit) { t.habit.after = el.value || undefined; touch(); } return; }
   if (el.id === 'tevtitle' || el.id === 'twith') {
     const t = findTask(el.dataset.id); if (!t) return;

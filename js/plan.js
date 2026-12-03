@@ -332,6 +332,17 @@ export async function buildPlan(key, progress = () => {}) {
       if (hw === 'bed') { w.winStart = Math.max(w.winStart, dayEnd - 90 * MIN); hx.late = true; }
       if (hw === 'home') { w.winStart = Math.max(w.winStart, homeAt); w.winEnd = Math.min(w.winEnd, homeAt + 60 * MIN); }
       if (hw === 'after') hx.follows = followIds(t);
+      // after a task / habit / meal
+      const ar = t.afterRef;
+      if (ar?.ref) {
+        const [kind, rid] = ar.ref.split(':');
+        if (kind === 'meal') { if (!d.meals[rid] && st.meals[rid]?.on) hx.afterRef = { meal: rid, must: !!ar.must }; }
+        else {
+          const rt = S.tasks.find(x => x.id === rid);
+          const doneNow = !rt || rt.done || (rt.habit && Object.keys(d.habits || {}).some(k => k.split('#')[0] === rid));
+          if (!doneNow) hx.afterRef = { task: rid, must: !!ar.must };
+        }
+      }
       if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
       return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i, first: !!t.first,
@@ -399,7 +410,7 @@ export async function buildPlan(key, progress = () => {}) {
   for (const u of res.unplaced) {
     if (!u.waitingFor) continue;
     const dep = S.tasks.find(x => x.id === u.waitingFor);
-    u.reason = `waiting for “${dep?.title || 'another task'}” to be done`;
+    u.reason = u.sameDay ? `only after “${dep?.title || 'another task'}”, which isn't planned today` : `waiting for “${dep?.title || 'another task'}” to be done`;
   }
   for (const u of res.unplaced) {
     const t = S.tasks.find(x => x.id === u.id);

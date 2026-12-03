@@ -124,7 +124,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     queue.splice(last + 1, 0, t);
   }
   for (const t of [...queue]) {
-    const pre = t.afterTask || t.withTask;
+    const pre = t.afterTask || t.withTask || t.afterRef?.task;
     if (!pre) continue;
     const i = queue.indexOf(t), j = queue.findIndex(x => x.id === pre);
     if (j > i) { queue.splice(i, 1); queue.splice(queue.findIndex(x => x.id === pre) + 1, 0, t); }
@@ -184,8 +184,20 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       if (!pre.length || unplaced.some(u => u.id === t.afterTask)) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterTask }); continue; }
       from = Math.max(from, ...pre.map(b => b.end));
     }
-    const gs = splitByZones(gaps('task', t.id), zones)
+    // after a certain task, habit or meal: required, or tried first when preferred
+    if (t.afterRef) {
+      const ref = blocks.filter(b => t.afterRef.meal ? b.meal === t.afterRef.meal : b.type === 'task' && String(b.taskId).split('#')[0] === t.afterRef.task);
+      if (ref.length) {
+        const e = Math.max(...ref.map(b => b.end));
+        if (t.afterRef.must) from = Math.max(from, e); else t.softFrom = e;
+      } else if (t.afterRef.must && t.afterRef.task) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterRef.task, sameDay: true }); continue; }
+    }
+    let gs = splitByZones(gaps('task', t.id), zones)
       .map(g => ({ ...g, start: Math.max(g.start, from), end: Math.min(g.end, t.winEnd ?? Infinity) })).filter(g => g.end - g.start >= 5 * 60e3).filter(g => canDoAt(t, g.place, carried, thingAt));
+    if (t.softFrom) {
+      const later = gs.map(g => ({ ...g, start: up5(Math.max(g.start, t.softFrom)) })).filter(g => g.end - g.start >= wall(t, t.remaining));
+      if (later.length) gs = later;
+    }
     if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
     // two demanding tasks shouldn't follow each other closely: try to keep 45 min after the last one
     const rested = effortOf(t) !== 'hard' ? null : gs.map(g => {
