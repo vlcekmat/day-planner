@@ -19,7 +19,7 @@ export function freeGaps(start, end, busy) {
 
 /**
  * @param o.planStart, o.dayEnd  ms
- * @param o.busy     [{start,end}] fixed blocks (events, travel)
+ * @param o.busy     [{start,end,mealsOk?,tasksOk?}] fixed blocks (events, travel); flags allow meals/tasks during them
  * @param o.meals    [{key,name,winStart,winEnd,pref,dur}] (dur in ms)
  * @param o.tasks    [{id,title,remaining(ms),prio,order,first,splittable, where?, needs?}]
  * @param o.zones    [{start,end,place}] where you are over the day ('home', a place key, 'travel', '?'); optional
@@ -39,9 +39,9 @@ export const canDoAt = (t, place, carried = new Set()) => place === undefined ||
   (t.needs || []).every(n => place === 'home' || carried.has(n)));
 
 export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set() }) {
-  const occupied = busy.map(b => ({ start: b.start, end: b.end }));
+  const occupied = busy.map(b => ({ start: b.start, end: b.end, mealsOk: !!b.mealsOk, tasksOk: !!b.tasksOk }));
   const blocks = [], warnings = [], unplaced = [];
-  const gaps = () => freeGaps(planStart, dayEnd, occupied)
+  const gaps = (kind = 'task') => freeGaps(planStart, dayEnd, occupied.filter(b => !(kind === 'meal' ? b.mealsOk : b.tasksOk)))
     .map(g => ({ start: up5(g.start), end: g.end }))
     .filter(g => g.end - g.start >= 5 * MIN);
 
@@ -49,7 +49,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   for (const m of meals) {
     const ws = Math.max(m.winStart, planStart);
     let best = null;
-    for (const g of gaps()) {
+    for (const g of gaps('meal')) {
       const s0 = Math.max(g.start, ws), e0 = Math.min(g.end, m.winEnd);
       const len = Math.min(m.dur, e0 - s0);
       if (len < Math.min(m.dur, 15 * MIN)) continue;

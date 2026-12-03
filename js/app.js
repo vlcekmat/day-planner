@@ -3,7 +3,7 @@ import * as U from './util.js';
 import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
-import { legPref, placeFor as placeOf, locText as locOf } from './plan.js';
+import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleOption, removeTitleOption, placeLabel, eventRule } from './plan.js';
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 
@@ -33,7 +33,12 @@ const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
 const findBlock = id => plan()?.blocks.find(b => b.id === id);
 const findEv = id => getDay(curDay).events.find(e => e.id === id);
-const touch = () => { dirty = true; save(); };
+const touch = () => {
+  dirty = true;
+  for (const [k, d] of Object.entries(S.days)) if (k > U.todayKey() && d.plan) d.plan.stale = true;
+  save();
+};
+const refreshIfStale = () => { const p = getDay(curDay).plan; if (p?.stale && curDay > U.todayKey() && !planning) replan({ ask: false }); };
 const svg = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICONS = {
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
@@ -218,9 +223,9 @@ function blockRow(b, now) {
     icon = modeIcon(b.mode);
     sub = `${esc(b.summary || MODE_LABEL[b.mode] || '')}${b.warn ? `<br><b class="bad">${esc(b.warn)}</b>` : ''}`;
   } else if (b.type === 'meal') {
-     sub = U.dur(len);
+     sub = U.dur(len) + (b.during ? ` · during ${esc(b.during)}` : '');
   } else {
-    icon = ''; sub = U.dur(len) + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '');
+    icon = ''; sub = U.dur(len) + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
   }
   const chk = (b.type === 'task' || b.type === 'meal')
     ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
@@ -238,15 +243,19 @@ function savedPlaces() {
   }
   return out;
 }
-function placePicker(ctx, { remember = true, prefill = '', yes = false } = {}) {
+function placePicker(ctx, { remember = true, prefill = '', yes = false, ev = null } = {}) {
   const chips = [];
   if (yes) chips.push(['ok', 'Yes, that\'s right']);
-  if (S.settings.home) chips.push(['home', 'Home']);
-  chips.push(['same', 'Same place as before'], ['online', 'Online / no travel']);
-  savedPlaces().forEach((p, i) => chips.push(['saved:' + i, '' + (p.label || p.address).slice(0, 28)]));
+  const opts = ev ? titleOptions(ev) : [];
+  opts.forEach((o, i) => chips.push(['opt:' + i, placeLabel(o)]));
+  const has = (type, addr) => opts.some(o => o.type === type && (!addr || U.norm(o.address) === U.norm(addr)));
+  if (S.settings.home && !has('home')) chips.push(['home', 'Home']);
+  if (!has('same')) chips.push(['same', 'Same place as before']);
+  if (!has('online')) chips.push(['online', 'Online / no travel']);
+  savedPlaces().forEach((p, i) => { if (!has('addr', p.address)) chips.push(['saved:' + i, (p.label || p.address).slice(0, 28)]); });
   return `<div class="chips">${chips.map(([v, l]) => `<button data-act="place" data-ctx="${ctx}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>
     <div class="addr"><input type="text" placeholder="Type an address…" value="${esc(prefill)}" id="addr-${ctx}" autocomplete="street-address" enterkeyhint="done"><button data-act="place" data-ctx="${ctx}" data-v="addr">Save</button></div>
-    ${remember ? `<label class="rem"><input type="checkbox" id="rem-${ctx}" checked> Remember for this event name</label>` : ''}`;
+    ${remember ? `<label class="rem"><input type="checkbox" id="rem-${ctx}" ${opts.length ? '' : 'checked'}> Add as a possible place for “${esc(ev?.title || 'this event')}”</label>` : ''}`;
 }
 
 function questionCard(q, i, d) {
@@ -254,7 +263,8 @@ function questionCard(q, i, d) {
   const when = e => `${U.fmt(e.start)}–${U.fmt(e.end)}`;
   if (q.kind === 'where') {
     const e = ev(q.ev);
-    return `<div class="q"><b>Where is “${esc(e.title)}”?</b><small>${when(e)} · no location in calendar</small>${placePicker('q' + i)}</div>`;
+    const n = titleOptions(e).length;
+    return `<div class="q"><b>${n ? `Where is “${esc(e.title)}” today?` : `Where is “${esc(e.title)}”?`}</b><small>${when(e)}${n ? '' : ' · no location in calendar'}</small>${placePicker('q' + i, { ev: e })}</div>`;
   }
   if (q.kind === 'unclear' || q.kind === 'partial') {
     const e = ev(q.ev);
@@ -265,6 +275,11 @@ function questionCard(q, i, d) {
     const a = ev(q.a), b = ev(q.b);
     return `<div class="q"><b>These overlap — which will you go to?</b><small>“${esc(a.title)}” ${when(a)} and “${esc(b.title)}” ${when(b)}</small>
       <div class="chips"><button data-act="ans" data-i="${i}" data-v="a">${esc(a.title)}</button><button data-act="ans" data-i="${i}" data-v="b">${esc(b.title)}</button><button data-act="ans" data-i="${i}" data-v="both">Both are fine</button></div></div>`;
+  }
+  if (q.kind === 'mealDuring') {
+    const e = ev(q.ev);
+    return `<div class="q"><b>No free time for ${esc(q.name.toLowerCase())}. Can you eat during “${esc(e.title)}”?</b><small>${when(e)}</small>
+      <div class="chips"><button data-act="ans" data-i="${i}" data-v="always">Yes, always during “${esc(e.title)}”</button><button data-act="ans" data-i="${i}" data-v="today">Yes, today</button><button data-act="ans" data-i="${i}" data-v="no">No</button></div></div>`;
   }
   if (q.kind === 'carry') {
     return `<div class="q"><b>Are you taking your ${esc(q.name.toLowerCase())} with you today?</b><small>Some tasks need it, and you'll have about ${U.dur(q.awayMin)} free away from home.</small>
@@ -312,7 +327,11 @@ function openBlock(b) {
       <p><b>Where:</b> ${where}</p>
       ${b.how ? `<p class="lbl">How to get there · leave ${U.fmt(b.how.leave)}</p>${stepList(b.how.steps)}<button data-act="open" data-id="${b.how.leg}">Change how I get there</button>` : ''}
       ${p.type === 'addr' ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}" target="_blank" rel="noopener">Open in Maps</a>` : ''}
-      <p class="lbl">Change location</p>${placePicker('ev:' + e.id, { prefill: locText(e) })}
+      <p class="lbl">Change location</p>${placePicker('ev:' + e.id, { prefill: locText(e), ev: e })}
+      ${titleOptions(e).length ? `<p class="lbl">Possible places for “${esc(e.title)}”${titleOptions(e).length > 1 ? ' (I ask each day)' : ''}</p>
+        ${titleOptions(e).map((o, i) => `<div class="place"><span>${esc(placeLabel(o))}</span><button class="mini danger" data-act="opt-del" data-id="${e.id}" data-i="${i}">✕</button></div>`).join('')}` : ''}
+      <p class="lbl">During “${esc(e.title)}” I can also</p>
+      <div class="chips"><button class="${eventRule(e).meals ? 'on' : ''}" data-act="ev-rule" data-id="${e.id}" data-r="meals">Eat meals</button><button class="${eventRule(e).tasks ? 'on' : ''}" data-act="ev-rule" data-id="${e.id}" data-r="tasks">Do tasks</button></div>
       <button data-act="ev-skip" data-id="${e.id}">${e.skip ? 'I\'m going after all' : 'Skip this event'}</button>
       ${e.source === 'manual' ? `<button class="danger" data-act="ev-del" data-id="${e.id}">Delete event</button>` : ''}`);
   } else if (b.type === 'travel') {
@@ -448,7 +467,8 @@ function renderSettings() {
   const st = S.settings;
   const url = location.origin + location.pathname;
   const bind = (path, val, attrs = '') => `data-bind="${path}" value="${esc(val)}" ${attrs}`;
-  const places = Object.entries(S.places);
+  const places = [...Object.entries(S.places), ...Object.entries(S.placeOptions || {}).filter(([, l]) => l.length)
+    .map(([k, l]) => [k, l.length === 1 ? l[0] : { type: 'multi', label: l.map(placeLabel).join(' / ') }])];
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Everything saves automatically</small></div></header>
 
   <section><h4>Apple Calendar</h4>
@@ -481,7 +501,7 @@ function renderSettings() {
     <label>Arrive early by (min)<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
     <label class="tog">Plan the trip back home at the end of the day<input type="checkbox" data-bind="settings.returnHome" ${st.returnHome ? 'checked' : ''}></label>
     <p class="lbl">Transfer points <span class="muted">(e.g. the train station or P+R where you park and continue by public transport)</span></p>
-    ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}"></button></div>`).join('')}
+    ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="pr-add">+ Add transfer point</button>
     <label>Google Maps API key <span class="muted">(stored only on this phone)</span><input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
     <button class="mini" data-act="test-key">Test key</button>
@@ -512,7 +532,7 @@ function renderSettings() {
   </section>
 
   <section><h4>Remembered places</h4>
-    ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}"></button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
+    ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   </section>
 
   <section><h4>Data</h4>
@@ -552,8 +572,8 @@ function openAddEvent() {
 
 // ───────────────────────── actions ─────────────────────────
 const act = {
-  tab({ v }) { view = v; if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) return replan(); } render(); window.scrollTo(0, 0); },
-  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); if (!getDay(curDay).plan && curDay >= U.todayKey()) replan(); },
+  tab({ v }) { view = v; if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) return replan(); refreshIfStale(); } render(); window.scrollTo(0, 0); },
+  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); if (!getDay(curDay).plan && curDay >= U.todayKey()) replan(); else refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
   replan() { replan(); },
   'plan-now'() { view = 'today'; replan(); },
@@ -579,6 +599,13 @@ const act = {
   snooze({ id }) { const t = findTask(id); t.notBefore = U.addDays(U.todayKey(), 1); closeSheet(); touch(); toast('Moved to tomorrow'); view === 'today' ? replan({ ask: false }) : render(); },
   unsnooze({ id }) { delete findTask(id).notBefore; closeSheet(); touch(); render(); },
   'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
+  'opt-del'({ id, i }) { const e = findEv(id); removeTitleOption(e, +i); save(); openBlock(findBlock('ev-' + id)); dirty = true; },
+  'ev-rule'({ id, r }) {
+    const e = findEv(id), rules = ((S.eventRules ||= {})[titleKey(e)] ||= {});
+    const on = !eventRule(e)[r];
+    rules[r] = on; delete e[r === 'meals' ? 'mealsOk' : 'tasksOk'];
+    closeSheet(); save(); replan({ ask: false });
+  },
   'ev-skip'({ id }) { const e = findEv(id); e.skip = !e.skip; closeSheet(); save(); replan({ ask: false }); },
   'ev-del'({ id }) { const d = getDay(curDay); d.events = d.events.filter(e => e.id !== id); closeSheet(); save(); replan({ ask: false }); },
   'pick-opt'({ id, i }) { const b = findBlock(id), o = b.options[+i]; setLegPref(b.leg, { mode: o.mode, via: o.via || null }); },
@@ -600,6 +627,10 @@ const act = {
     else if (v === 'same') place = { type: 'same' };
     else if (v === 'online') place = { type: 'online' };
     else if (v.startsWith('saved:')) place = { ...savedPlaces()[+v.slice(6)] };
+    else if (v.startsWith('opt:')) {
+      const e0 = ctx.startsWith('ev:') ? findEv(ctx.slice(3)) : findEv(d.plan.questions[+ctx.slice(1)].ev);
+      place = { ...titleOptions(e0)[+v.slice(4)] };
+    }
     else if (v === 'addr') {
       const a = $(`#addr-${CSS.escape(ctx)}`)?.value.trim();
       if (!a) return toast('Type an address first');
@@ -618,8 +649,8 @@ const act = {
       }
     }
     if (!e || !place) return;
-    if (remember) { S.places[titleKey(e)] = { ...place, saved: true, usedAt: Date.now() }; delete e.place; }
-    else e.place = { ...place, saved: true };
+    e.place = { ...place, saved: true };
+    if (remember) addTitleOption(e, { ...place, usedAt: Date.now() });
     closeSheet(); save(); replan({ ask: false });
   },
   ans({ i, v }) {
@@ -628,6 +659,10 @@ const act = {
       if (v === 'a') findEv(q.b).skip = true;
       else if (v === 'b') findEv(q.a).skip = true;
       else d.okPairs.push(q.a + '|' + q.b);
+    } else if (q.kind === 'mealDuring') {
+      const e = findEv(q.ev);
+      if (v === 'always') ((S.eventRules ||= {})[titleKey(e)] ||= {}).meals = true;
+      else e.mealsOk = v === 'today';
     } else if (q.kind === 'carry') {
       (d.carry ||= {})[q.thing] = v === 'yes';
     } else if (q.kind === 'late') {
@@ -743,7 +778,7 @@ const act = {
   },
   'pr-add'() { S.settings.prSpots.push({ name: '', address: '' }); touch(); render(); },
   'pr-del'({ i }) { S.settings.prSpots.splice(+i, 1); touch(); render(); },
-  'place-del'({ k }) { delete S.places[k]; touch(); render(); },
+  'place-del'({ k }) { delete S.places[k]; if (S.placeOptions) delete S.placeOptions[k]; touch(); render(); },
   async 'test-key'() {
     if (!S.settings.apiKey) return toast('Paste a key first');
     toast('Testing…');

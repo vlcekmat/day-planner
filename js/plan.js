@@ -21,11 +21,28 @@ export const titleKey = ev => 'title:' + U.norm(ev.title);
 export function placeFor(ev) {
   if (ev.place) return ev.place;
   const loc = locText(ev);
-  if (!loc) return S.places[titleKey(ev)] || { type: 'unknown' };
+  if (!loc) { const o = titleOptions(ev); return o.length === 1 ? o[0] : { type: 'unknown', options: o.length }; }
   if (S.places[locKey(ev)]) return S.places[locKey(ev)];
   if (ONLINE_RE.test(loc)) return { type: 'online' };
   return ev.geo ? { type: 'addr', address: loc, lat: ev.geo.lat, lng: ev.geo.lng } : { type: 'addr', address: loc };
 }
+/** Places this event (by name) can happen at. More than one -> ask each day. */
+export const titleOptions = ev => S.placeOptions?.[titleKey(ev)] || (S.places[titleKey(ev)] ? [S.places[titleKey(ev)]] : []);
+const sameOpt = (a, b) => a.type === b.type && U.norm(a.address) === U.norm(b.address);
+export function addTitleOption(ev, place) {
+  const list = titleOptions(ev).filter(o => !sameOpt(o, place));
+  list.push({ ...place, saved: true });
+  (S.placeOptions ||= {})[titleKey(ev)] = list;
+  delete S.places[titleKey(ev)];
+}
+export function removeTitleOption(ev, i) {
+  const list = titleOptions(ev).slice(); list.splice(i, 1);
+  (S.placeOptions ||= {})[titleKey(ev)] = list;
+  delete S.places[titleKey(ev)];
+}
+export const placeLabel = p => p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : p.type === 'same' ? 'Same place as before' : (p.label || p.address || '?');
+export const eventRule = ev => ({ meals: ev.mealsOk ?? S.eventRules?.[titleKey(ev)]?.meals, tasks: ev.tasksOk ?? S.eventRules?.[titleKey(ev)]?.tasks });
+
 export function toRoute(p) {
   if (p.type === 'home') return S.settings.home ? { address: S.settings.home, label: 'Home', key: 'a:' + U.norm(S.settings.home) } : null;
   if (p.type === 'addr' && p.address) return { address: p.address, label: p.label || p.address.split(',')[0], key: 'a:' + U.norm(p.address), ...(p.lat != null ? { lat: p.lat, lng: p.lng } : {}) };
@@ -172,6 +189,7 @@ export async function buildPlan(key, progress = () => {}) {
   const evBlocks = timed.map(e => ({
     type: 'event', id: 'ev-' + e.id, ev: e.id, title: e.title, start: e.start, end: effEnd[e.id] ?? e.end,
     location: locText(e), place: placeFor(e).type, skip: !!e.skip, move: e.kind === 'move',
+    mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks,
     how: hows[e.id] ? { leg: hows[e.id].id, leave: hows[e.id].start, mode: hows[e.id].mode, summary: hows[e.id].summary, steps: hows[e.id].steps, warn: hows[e.id].warn } : null,
   }));
 
@@ -186,10 +204,26 @@ export async function buildPlan(key, progress = () => {}) {
     meals.push({ key: m.k, name: m.name, winStart, winEnd, pref: U.at(key, c.at), dur: c.dur * MIN });
   }
 
+  // no free time for a meal? ask whether it's fine to eat during an event in its window
+  for (const m of meals) {
+    const blocking = evBlocks.filter(b => !b.skip && !b.move && !b.mealsOk);
+    const free = freeGaps(Math.max(m.winStart, planStart), m.winEnd, [...blocking, ...legs]).reduce((a, g) => a + g.end - g.start, 0);
+    if (free >= Math.min(m.dur, 15 * MIN)) continue;
+    const cand = active.find(e => e.kind !== 'move' && e.start < m.winEnd && e.end > Math.max(m.winStart, planStart) && eventRule(e).meals === undefined);
+    if (cand) questions.push({ kind: 'mealDuring', meal: m.key, name: m.name, ev: cand.id });
+  }
+
+  // tasks already planned on an earlier day (today or later) count as done for this day
+  const reserved = {};
+  if (key > today) for (const [k, dd] of Object.entries(S.days)) {
+    if (k < today || k >= key || !dd.plan) continue;
+    for (const b of dd.plan.blocks) if (b.type === 'task' && !b.done) reserved[b.taskId] = (reserved[b.taskId] || 0) + (b.end - b.start) / MIN;
+  }
+
   // tasks
   const tasks = S.tasks
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key))
-    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining) * MIN, prio: t.prio ? 1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [] }));
+    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
+    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [] }));
 
   // things (e.g. laptop): always available at home; away only if you take them
   const things = st.things || [];
@@ -216,6 +250,11 @@ export async function buildPlan(key, progress = () => {}) {
     if (t?.needs?.length) why.push(`needs ${t.needs.map(thingName).join(' and ')}`);
     u.reason = `${why.join(', ')}: no free time where that's possible today`;
   }
+  for (const b of res.blocks) {
+    const ev = evBlocks.find(e => !e.skip && !e.move && e.start < b.end && e.end > b.start);
+    if (ev) b.during = ev.title;
+  }
+  for (const [k, dd] of Object.entries(S.days)) if (k > key && dd.plan) dd.plan.stale = true;
   const blocks = [...history, ...evBlocks, ...legs, ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
     .sort((a, b) => a.start - b.start || (a.type === 'event' ? -1 : 1));
 
