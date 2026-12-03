@@ -3,7 +3,7 @@ import * as U from './util.js';
 import { buildPlan, placeFor, locText, locKey, titleKey, MEALS } from './plan.js';
 import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
-import { legPref } from './plan.js';
+import { legPref, placeFor as placeOf, locText as locOf } from './plan.js';
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 
 const { MIN, esc } = U;
@@ -192,7 +192,7 @@ function renderToday() {
 
   if (p.unplaced?.length) {
     h += `<div class="card-box"><b>Didn't fit today</b> <span class="muted">(stays on your list for tomorrow)</span>
-      ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}">${esc(u.title)} <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
+      ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
   h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}${dirty ? ' · <b>changes pending — tap Replan</b>' : ''}</p>`;
   main.innerHTML = h;
@@ -259,6 +259,10 @@ function questionCard(q, i, d) {
     const a = ev(q.a), b = ev(q.b);
     return `<div class="q"><b>These overlap — which will you go to?</b><small>“${esc(a.title)}” ${when(a)} and “${esc(b.title)}” ${when(b)}</small>
       <div class="chips"><button data-act="ans" data-i="${i}" data-v="a">${esc(a.title)}</button><button data-act="ans" data-i="${i}" data-v="b">${esc(b.title)}</button><button data-act="ans" data-i="${i}" data-v="both">Both are fine</button></div></div>`;
+  }
+  if (q.kind === 'carry') {
+    return `<div class="q"><b>Are you taking your ${esc(q.name.toLowerCase())} with you today?</b><small>Some tasks need it, and you'll have about ${U.dur(q.awayMin)} free away from home.</small>
+      <div class="chips"><button data-act="ans" data-i="${i}" data-v="yes">Yes</button><button data-act="ans" data-i="${i}" data-v="no">No</button></div></div>`;
   }
   if (q.kind === 'late') {
     const e = ev(q.ev), pr = ev(q.prev);
@@ -346,14 +350,48 @@ function setLegPref(leg, patch) {
 }
 
 // ───────────────────────── tasks ─────────────────────────
+/** Places you can pin a task to: home + places from your events and answers. */
+function knownPlaces() {
+  const out = new Map();
+  const add = (address, label) => { const k = 'a:' + U.norm(address); if (address && !out.has(k)) out.set(k, { key: k, label: label || address.split(',')[0].trim() }); };
+  for (const p of Object.values(S.places)) if (p.type === 'addr') add(p.address, p.label && p.label !== p.address ? p.label : null);
+  const evs = Object.values(S.days).flatMap(d => d.events).sort((a, b) => b.start - a.start);
+  for (const e of evs) { const p = placeOf(e); if (p.type === 'addr') add(p.address); }
+  if (S.settings.home) out.delete('a:' + U.norm(S.settings.home));
+  return [...out.values()].slice(0, 10);
+}
+const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name || id;
+function constraintText(t) {
+  const parts = [];
+  if (t.where?.key) parts.push(t.where.key === 'home' ? 'Home' : 'At ' + t.where.label);
+  for (const n of t.needs || []) parts.push(thingName(n));
+  return parts;
+}
+
 function addTasks(text) {
-  const lines = String(text).split(/\n+/).map(U.parseTaskLine).filter(Boolean);
-  for (const l of lines) {
+  let n = 0;
+  for (const raw of String(text).split(/\n+/)) {
+    let where = null; const needs = [];
+    const line = raw.replace(/(^|\s)@([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
+      const low = tag.toLowerCase();
+      if (low === 'home' || low === 'doma') { where = { key: 'home', label: 'Home' }; return sp; }
+      const th = (S.settings.things ||= []).find(x => x.id === low || x.name.toLowerCase() === low);
+      if (th) { needs.push(th.id); return sp; }
+      const pl = knownPlaces().find(p => p.label.toLowerCase() === low || p.label.toLowerCase().split(' ')[0] === low);
+      if (pl) { where = pl; return sp; }
+      const id = low.replace(/[^\p{L}\p{N}]+/gu, '-');
+      S.settings.things.push({ id, name: tag[0].toUpperCase() + tag.slice(1), usually: false });
+      toast(`New thing “${tag}” added — see Settings`);
+      needs.push(id); return sp;
+    });
+    const l = U.parseTaskLine(line);
+    if (!l) continue;
     const min = l.min || +S.settings.defaultTaskMin || 30;
-    S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, prio: l.prio, created: Date.now() });
+    S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, prio: l.prio, created: Date.now(), ...(where ? { where } : {}), ...(needs.length ? { needs } : {}) });
+    n++;
   }
-  if (lines.length) touch();
-  return lines.length;
+  if (n) touch();
+  return n;
 }
 
 function renderTasks() {
@@ -364,12 +402,12 @@ function renderTasks() {
   const total = active.reduce((a, t) => a + t.remaining, 0);
   const row = t => `<li data-act="edit-task" data-id="${t.id}">
     <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
-    <span class="tt">${esc(t.title)}${t.notBefore && !t.done ? `<small>from ${U.dayLabel(t.notBefore)}</small>` : ''}</span>
+    <span class="tt">${esc(t.title)}${t.notBefore && !t.done ? `<small>from ${U.dayLabel(t.notBefore)}</small>` : ''}${constraintText(t).length ? `<span class="tags">${constraintText(t).map(c => `<i>${esc(c)}</i>`).join('')}</span>` : ''}</span>
     <button class="chip" data-act="tdur" data-id="${t.id}">${U.dur(t.remaining)}</button>
     <button class="star ${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}" aria-label="Important">★</button></li>`;
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
     <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add task… e.g. “Gym 1h” or “!Report 90m”" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button></div>
-    <p class="hint">Paste a whole list — one task per line. <b>!</b> = important · no time given = ${S.settings.defaultTaskMin} min. Unfinished tasks roll over automatically.</p>
+    <p class="hint">Paste a whole list — one task per line. <b>@laptop</b> = needs your laptop · <b>@home</b> = only at home · <b>!</b> = important · no time given = ${S.settings.defaultTaskMin} min. Unfinished tasks roll over automatically.</p>
     <ul class="tasks">${active.map(row).join('') || '<li class="muted center">No tasks — add some above </li>'}</ul>
     ${later.length ? `<h4>Later</h4><ul class="tasks">${later.map(row).join('')}</ul>` : ''}
     ${done.length ? `<details><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
@@ -390,6 +428,11 @@ function openTaskEdit(t) {
     <div class="chips"><button class="${t.prio ? 'on' : ''}" data-act="tprio" data-id="${t.id}">★ Important</button>
     <button data-act="ttop" data-id="${t.id}">Move to top</button>
     <button data-act="snooze" data-id="${t.id}">Not today</button>${t.notBefore ? `<button data-act="unsnooze" data-id="${t.id}">Do today</button>` : ''}</div>
+    <p class="lbl">Where can you do it?</p>
+    <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces()].map(p => `<button class="${(t.where?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${t.id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}">${esc(p.label)}</button>`).join('')}</div>
+    <p class="lbl">What do you need for it?</p>
+    <div class="chips">${(S.settings.things || []).map(th => `<button class="${(t.needs || []).includes(th.id) ? 'on' : ''}" data-act="tneed" data-id="${t.id}" data-th="${esc(th.id)}">${esc(th.name)}</button>`).join('')}</div>
+    <div class="addr"><input type="text" id="newthing" placeholder="Something else, e.g. Camera"><button data-act="tneed-new" data-id="${t.id}">Add</button></div>
     <button class="primary" data-act="tsave" data-id="${t.id}">Save</button>
     <button class="danger" data-act="tdel" data-id="${t.id}">Delete task</button>`);
 }
@@ -448,6 +491,12 @@ function renderSettings() {
     <div class="two"><label>Day starts<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Day ends<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
     <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
     <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
+  </section>
+
+  <section><h4>Things you take with you</h4>
+    <p class="muted small">Tasks can need one of these (add <b>@laptop</b> to a task). At home you always have them; away from home only if you take them, and the planner asks when it matters.</p>
+    ${(st.things || []).map((th, i) => `<div class="thing"><input type="text" ${bind(`settings.things.${i}.name`, th.name)} placeholder="e.g. Laptop"><label class="tog small">Usually with me<input type="checkbox" data-bind="settings.things.${i}.usually" ${th.usually ? 'checked' : ''}></label><button class="mini danger" data-act="thing-del" data-i="${i}">✕</button></div>`).join('')}
+    <button class="mini" data-act="thing-add">+ Add thing</button>
   </section>
 
   <section><h4>Meals</h4>
@@ -567,6 +616,8 @@ const act = {
       if (v === 'a') findEv(q.b).skip = true;
       else if (v === 'b') findEv(q.a).skip = true;
       else d.okPairs.push(q.a + '|' + q.b);
+    } else if (q.kind === 'carry') {
+      (d.carry ||= {})[q.thing] = v === 'yes';
     } else if (q.kind === 'late') {
       if (v === 'early') findEv(q.prev).leaveEarly = true;
       else if (v === 'alt') d.legModes[q.ev] = { mode: q.alt.mode, via: q.alt.via };
@@ -625,6 +676,21 @@ const act = {
   },
   copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
   // settings
+  twhere({ id, k, l }) { const t = findTask(id); t.title = $('#ttitle')?.value.trim() || t.title; if (k) t.where = { key: k, label: l }; else delete t.where; touch(); openTaskEdit(t); },
+  tneed({ id, th }) {
+    const t = findTask(id); t.title = $('#ttitle')?.value.trim() || t.title;
+    const n = t.needs || []; t.needs = n.includes(th) ? n.filter(x => x !== th) : [...n, th];
+    if (!t.needs.length) delete t.needs;
+    touch(); openTaskEdit(t);
+  },
+  'tneed-new'({ id }) {
+    const name = $('#newthing').value.trim(); if (!name) return;
+    const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+    if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
+    act.tneed({ id, th: tid });
+  },
+  'thing-add'() { S.settings.things.push({ id: 'thing-' + U.uid(), name: '', usually: false }); save(); render(); },
+  'thing-del'({ i }) { const [th] = S.settings.things.splice(+i, 1); for (const t of S.tasks) if (t.needs) t.needs = t.needs.filter(n => n !== th.id); touch(); render(); },
   'feed-add'() { (S.settings.icalFeeds ||= []).push({ name: '', url: '' }); save(); render(); },
   'feed-del'({ i }) { S.settings.icalFeeds.splice(+i, 1); save(); render(); },
   async 'sync-now'() {

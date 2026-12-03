@@ -203,3 +203,8 @@ ol.route li.st-transit::before { border-color: var(--task); }
 pre.code { background: var(--bg); padding: 10px; border-radius: 8px; font-size: 11px; overflow-x: auto; white-space: pre; }
 .steps input { margin-top: 6px; }
 #fab[hidden] { display: none; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.tags i { font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--meal-bg); color: var(--meal); }
+.unpl small { display: block; font-size: 12px; }
+.thing { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; margin: 6px 0; }
+.thing .tog { margin: 0; font-size: 13px; gap: 6px; }

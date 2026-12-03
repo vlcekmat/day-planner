@@ -80,7 +80,7 @@ async function google(mode, from, to, { arriveBy, departAt, vehicles }) {
 
 // ---- fallback: straight-line estimate via OpenStreetMap geocoding (no key needed) ----
 let geoQueue = Promise.resolve();
-async function geocode(p) {
+export async function geocode(p) {
   if (p.lat != null) return p;
   const k = pkey(p);
   if (k in S.geo) return S.geo[k] || null;
@@ -98,7 +98,7 @@ async function geocode(p) {
   geoQueue = job.catch(() => {});
   return job;
 }
-function km(a, b) {
+export function km(a, b) {
   const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
   const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));

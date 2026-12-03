@@ -21,9 +21,24 @@ export function freeGaps(start, end, busy) {
  * @param o.planStart, o.dayEnd  ms
  * @param o.busy     [{start,end}] fixed blocks (events, travel)
  * @param o.meals    [{key,name,winStart,winEnd,pref,dur}] (dur in ms)
- * @param o.tasks    [{id,title,remaining(ms),prio,order,first,splittable}]
+ * @param o.tasks    [{id,title,remaining(ms),prio,order,first,splittable, where?, needs?}]
+ * @param o.zones    [{start,end,place}] where you are over the day ('home', a place key, 'travel', '?'); optional
+ * @param o.carried  Set of things you have with you away from home
  */
-export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20 }) {
+export function splitByZones(gs, zones) {
+  if (!zones?.length) return gs;
+  const out = [];
+  for (const g of gs) for (const z of zones) {
+    const s = up5(Math.max(g.start, z.start)), e = Math.min(g.end, z.end);
+    if (e - s >= 5 * MIN) out.push({ start: s, end: e, place: z.place });
+  }
+  return out;
+}
+export const canDoAt = (t, place, carried = new Set()) => place === undefined || (
+  (!t.where || t.where === 'any' || t.where === place) &&
+  (t.needs || []).every(n => place === 'home' || carried.has(n)));
+
+export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], breakMin = 5, minChunk = 20, zones = null, carried = new Set() }) {
   const occupied = busy.map(b => ({ start: b.start, end: b.end }));
   const blocks = [], warnings = [], unplaced = [];
   const gaps = () => freeGaps(planStart, dayEnd, occupied)
@@ -70,7 +85,8 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     return { chunks, rem };
   };
   for (const t of queue) {
-    const gs = gaps();
+    const gs = splitByZones(gaps(), zones).filter(g => canDoAt(t, g.place, carried));
+    if (!gs.length) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue; }
     const whole = gs.find(g => g.end - g.start >= t.remaining);
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap

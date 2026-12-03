@@ -1,7 +1,7 @@
 import { S, getDay } from './store.js';
 import * as U from './util.js';
-import { schedule } from './planner.js';
-import { legOptions, pickOption, carAfter } from './travel.js';
+import { schedule, freeGaps, splitByZones } from './planner.js';
+import { legOptions, pickOption, carAfter, geocode, km } from './travel.js';
 
 export const legPref = v => !v ? {} : typeof v === 'string' ? { mode: v } : v;
 
@@ -66,6 +66,12 @@ export async function buildPlan(key, progress = () => {}) {
     if (p) origin = { ...p, label: 'Current location', key: 'gps' };
   }
   if (!origin) origin = home;
+  // is the GPS position actually home?
+  let originPlace = 'home';
+  if (origin?.key === 'gps' && home) {
+    const h = await geocode({ address: home.address }).catch(() => null);
+    if (h && km(h, origin) > 0.4) originPlace = 'gps';
+  }
 
   // travel legs between events
   const legs = [], effEnd = {};
@@ -142,6 +148,24 @@ export async function buildPlan(key, progress = () => {}) {
     });
   }
 
+  // where will I be over the day? (for tasks that need a place or a thing)
+  const pk = r => (home && r.key === home.key ? 'home' : r.key);
+  const pts = [{ t: planStart, place: originPlace }];
+  for (const ev of active.filter(e => e.end > planStart)) {
+    const p = placeFor(ev);
+    if (p.type === 'unknown') { pts.push({ t: Math.max(ev.start, planStart), place: '?' }); continue; }
+    const dest = toRoute(p);
+    if (!dest) continue;
+    const leg = legs.find(l => l.leg === ev.id);
+    if (leg) pts.push({ t: leg.start, place: 'travel' }, { t: leg.end, place: pk(dest) });
+    else pts.push({ t: Math.max(ev.start, planStart), place: pk(dest) });
+  }
+  const homeLeg = legs.find(l => l.leg === 'home');
+  if (homeLeg) pts.push({ t: homeLeg.start, place: 'travel' }, { t: homeLeg.end, place: 'home' });
+  pts.sort((a, b) => a.t - b.t);
+  const zones = pts.map((p, i) => ({ start: Math.max(p.t, planStart), end: i + 1 < pts.length ? pts[i + 1].t : Math.max(dayEnd, p.t), place: p.place }))
+    .filter(z => z.end > z.start);
+
   const evBlocks = timed.map(e => ({
     type: 'event', id: 'ev-' + e.id, ev: e.id, title: e.title, start: e.start, end: effEnd[e.id] ?? e.end,
     location: locText(e), place: placeFor(e).type, skip: !!e.skip,
@@ -162,17 +186,39 @@ export async function buildPlan(key, progress = () => {}) {
   // tasks
   const tasks = S.tasks
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key))
-    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining) * MIN, prio: t.prio ? 1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45 }));
+    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining) * MIN, prio: t.prio ? 1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [] }));
+
+  // things (e.g. laptop): always available at home; away only if you take them
+  const things = st.things || [];
+  d.carry ||= {};
+  const carried = new Set(things.filter(th => d.carry[th.id] ?? th.usually).map(th => th.id));
+  const busyAll = [...evBlocks.filter(b => !b.skip), ...legs];
+  const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
+    .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
+  if (awayFree >= 30 * MIN) for (const th of things) {
+    if (th.usually || th.id in d.carry) continue;
+    if (tasks.some(t => t.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
+  }
   for (const t of S.tasks) delete t.first;
 
   progress('Fitting tasks…');
-  const res = schedule({ planStart, dayEnd, busy: [...evBlocks.filter(b => !b.skip), ...legs], meals, tasks, breakMin: +st.breakMin || 0 });
+  const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried });
+  const thingName = id => things.find(th => th.id === id)?.name || id;
+  for (const u of res.unplaced) {
+    if (!u.nowhere) continue;
+    const t = S.tasks.find(x => x.id === u.id);
+    const why = [];
+    if (t?.where?.key === 'home') why.push('only at home');
+    else if (t?.where?.key) why.push(`only at ${t.where.label}`);
+    if (t?.needs?.length) why.push(`needs ${t.needs.map(thingName).join(' and ')}`);
+    u.reason = `${why.join(', ')}: no free time where that's possible today`;
+  }
   const blocks = [...history, ...evBlocks, ...legs, ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
     .sort((a, b) => a.start - b.start || (a.type === 'event' ? -1 : 1));
 
   return {
     blocks, planStart, dayEnd, questions, warnings: [...new Set([...warnings, ...res.warnings])],
     unplaced: res.unplaced, allDay: d.events.filter(e => e.allDay).map(e => e.title),
-    createdAt: now, origin: origin?.label || null,
+    createdAt: now, origin: origin?.label || null, zones,
   };
 }

@@ -4,7 +4,8 @@ export const defaults = () => ({
   settings: {
     home: '', useGps: true, hasCar: true, apiKey: '', mode: 'best', buffer: 5,
     dayStart: '07:00', dayEnd: '22:00', breakMin: 5, split: true, returnHome: true,
-    defaultTaskMin: 30, relay: '', icalFeeds: [], parkBuffer: 5, prSpots: [],
+    defaultTaskMin: 30, relay: '', icalFeeds: [],
+    things: [{ id: 'laptop', name: 'Laptop', usually: false }], parkBuffer: 5, prSpots: [],
     meals: {
       breakfast: { on: true, from: '07:00', to: '09:30', at: '07:30', dur: 20 },
       lunch: { on: true, from: '11:30', to: '14:00', at: '12:15', dur: 30 },
