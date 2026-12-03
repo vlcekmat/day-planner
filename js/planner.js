@@ -114,6 +114,12 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   const hardEnds = [];
   // a task waiting for another one goes right after it in the queue, and can only start once it's done
   for (const t of [...queue]) {
+    if (!t.follows?.length) continue;
+    queue.splice(queue.indexOf(t), 1);
+    const last = Math.max(...t.follows.map(id => queue.findIndex(x => x.id === id)));
+    queue.splice(last + 1, 0, t);
+  }
+  for (const t of [...queue]) {
     const pre = t.afterTask || t.withTask;
     if (!pre) continue;
     const i = queue.indexOf(t), j = queue.findIndex(x => x.id === pre);
@@ -157,6 +163,18 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       }
     }
     let from = t.winStart ?? -Infinity;
+    if (t.follows?.length) {
+      // right after the first of those tasks that got planned
+      const ends = t.follows.map(id => blocks.filter(b => b.taskId === id && b.type === 'task')).filter(x => x.length).map(x => Math.max(...x.map(b => b.end)));
+      if (!ends.length) continue; // none of those tasks today: skip quietly
+      // the first one with room soon after it (else try after the next one)
+      const fits = e => splitByZones(gaps('task', t.id), zones).some(g => canDoAt(t, g.place, carried, thingAt)
+        && Math.min(g.end, e + 90 * MIN, t.winEnd ?? Infinity) - Math.max(g.start, e, from) >= wall(t, t.remaining));
+      const e = ends.sort((a, b) => a - b).find(fits);
+      if (e === undefined) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN }); continue; }
+      from = Math.max(from, e);
+      t.winEnd = Math.min(t.winEnd ?? Infinity, e + 90 * MIN);
+    }
     if (t.afterTask) {
       const pre = blocks.filter(b => b.taskId === t.afterTask);
       if (!pre.length || unplaced.some(u => u.id === t.afterTask)) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterTask }); continue; }
@@ -170,6 +188,10 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
       const e = hardEnds.filter(x => x <= g.start + 45 * MIN && x + 45 * MIN > g.start).sort((a, b) => b - a)[0];
       return e ? { ...g, start: up5(e + 45 * MIN) } : g;
     }).find(g => g.end - g.start >= wall(t, t.remaining));
+    if (t.late) { // before bed: as late as it fits
+      const g = [...gs].reverse().find(g => g.end - g.start >= wall(t, t.remaining));
+      if (g) { place(t, Math.max(g.start, Math.floor((g.end - wall(t, t.remaining)) / FIVE) * FIVE), t.remaining); continue; }
+    }
     const whole = rested || gs.find(g => g.end - g.start >= wall(t, t.remaining));
     const split = t.splittable ? splitPlan(t, gs) : null;
     // important tasks: start early in chunks rather than wait hours for one long gap

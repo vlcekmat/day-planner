@@ -39,7 +39,23 @@ function tidyLabels(root = document) {
     l.insertBefore(span, l.firstChild); head.forEach(n => span.appendChild(n));
   }
 }
-new MutationObserver(() => tidyLabels()).observe(document.body, { childList: true, subtree: true });
+/** A button that acts on what you typed stays disabled until there's something typed. */
+const TYPED = 'input[type=text], input[type=password], input[type=number], input[type=search], input[type=url], input:not([type]), textarea';
+function needsFor(btn) {
+  if (btn.dataset.needs) return document.querySelector(btn.dataset.needs);
+  const prev = btn.previousElementSibling;
+  return prev?.matches?.(TYPED) && !btn.classList.contains('tip') ? prev : null;
+}
+function syncNeeds(root = document) {
+  for (const b of root.querySelectorAll('button')) { const i = needsFor(b); if (i) b.disabled = !i.value.trim(); }
+}
+document.addEventListener('input', e => {
+  if (!e.target.matches?.(TYPED)) return;
+  const n = e.target.nextElementSibling;
+  if (n?.tagName === 'BUTTON' && !n.classList.contains('tip')) n.disabled = !e.target.value.trim();
+  for (const b of document.querySelectorAll('button[data-needs]')) { const i = needsFor(b); if (i === e.target) b.disabled = !i.value.trim(); }
+});
+new MutationObserver(() => { tidyLabels(); syncNeeds(); }).observe(document.body, { childList: true, subtree: true });
 function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
 const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
@@ -112,6 +128,10 @@ function markDone(b, on = true) {
   if (b.type === 'meal') {
     if (on) { d.meals[b.meal] = 'done'; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
     else { delete d.meals[b.meal]; b.done = false; delete b.doneAt; }
+  } else if (b.type === 'task' && findTask(b.taskId)?.habit) {
+    d.habits ||= {};
+    if (on) { d.habits[b.taskId] = true; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
+    else { delete d.habits[b.taskId]; b.done = false; delete b.doneAt; }
   } else if (b.type === 'task') {
     const t = findTask(b.taskId);
     if (on) {
@@ -189,7 +209,7 @@ function handleHash() {
 // ───────────────────────── views ─────────────────────────
 function render() {
   const n = S.tasks.filter(t => !t.done).length;
-  $('#tabs').innerHTML = [['today', ICONS.today, 'Today'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
+  $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view !== 'today';
   if (view === 'today') renderToday(); else if (view === 'tasks') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
@@ -231,10 +251,14 @@ function renderToday() {
   const blocks = p.blocks;
   const holds = (a, x) => a !== x && !a.skip && a.type !== 'break' && x.start >= a.start && x.start < a.end && (x.end <= a.end || a.end - a.start >= x.end - x.start);
   const isHost = (b, i) => blocks.some((x, j) => j > i && holds(b, x));
+  const mark = (cls, label, t) => `<div class="daymark ${cls}"><span>${U.fmt(t)}</span>${label}</div>`;
+  if (p.wakeAt && !p.wake && (!blocks[0] || p.wakeAt <= blocks[0].start) && p.wakeAt >= (isToday ? now - 3 * 3600e3 : 0)) h += mark('wake', 'Wake up', p.wakeAt);
+  let bedShown = false;
   const stack = [];
   const close = () => { const top = stack.pop(); h += `<div class="span-end"><span>${esc(top.title)} until ${U.fmt(top.end)}</span></div></div>`; };
   blocks.forEach((b, i) => {
     while (stack.length && b.start >= stack.at(-1).end) close();
+    if (!bedShown && p.bedAt && b.start >= p.bedAt && !stack.length) { h += mark('bed', 'Bedtime', p.bedAt); bedShown = true; }
     if (!nowPlaced && b.start > now) { h += nowLine(); nowPlaced = true; }
     if (cursor != null && b.start - cursor >= 10 * MIN && !b.skip) h += `<div class="free"><span>${U.fmt(cursor)}</span>Free · ${U.dur((b.start - cursor) / MIN)}</div>`;
     const host = stack.length < 2 && isHost(b, i);
@@ -243,6 +267,7 @@ function renderToday() {
     if (!b.skip) cursor = Math.max(cursor ?? b.end, b.end);
   });
   while (stack.length) close();
+  if (!bedShown && p.bedAt) h += mark('bed', 'Bedtime', p.bedAt);
   if (!nowPlaced && now < (p.dayEnd || 0) + 3 * 3600e3) h += nowLine();
   if (!p.blocks.length) h += `<p class="muted center">Nothing planned. Add tasks or events with the + button</p>`;
   h += '</div>';
@@ -482,8 +507,19 @@ const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name |
 /** A small "?" that shows a hint on tap; hints stay out of sight otherwise. */
 const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" aria-label="Help">?</button>`;
 
+const HABIT_WHEN = [['', 'Any time'], ['wake', 'After waking up'], ['bed', 'Before bed'], ['home', 'Arriving home'], ['after', 'After a task']];
+function habitText(t) {
+  const h = t.habit; if (!h) return '';
+  if (h.when === 'after') {
+    const a = h.after || '';
+    const n = a.startsWith('cat:') ? (cats().find(c => c.id === a.slice(4))?.name || '?') + ' tasks' : findTask(a)?.title || 'a task';
+    return 'daily · after ' + n;
+  }
+  return 'daily' + (h.when ? ' · ' + HABIT_WHEN.find(([v]) => v === h.when)[1].toLowerCase() : '');
+}
 function constraintText(t) {
   const parts = [];
+  if (t.habit) parts.push(habitText(t));
   if (daysText(t)) parts.push(daysText(t));
   if (t.evRel) parts.push(`${t.evRel.when} ${t.evRel.title}`);
   if (t.duringEv?.length) parts.push('during ' + t.duringEv.join(', '));
@@ -497,7 +533,7 @@ function constraintText(t) {
 function addTasks(text) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
-    let days = null, evRel = null, duringEv = null;
+    let days = null, evRel = null, duringEv = null, habit = null;
     let where = null, cat = null, after = null, before = null, due = null, dueTime = null, perDay = null, spread = false; const needs = [];
     const hm = (h, m) => `${String(+h).padStart(2, '0')}:${m || '00'}`;
     let txt = raw
@@ -509,6 +545,10 @@ function addTasks(text) {
         spread = true; perDay = Math.round(parseFloat(n.replace(',', '.')) * (u.toLowerCase() === 'h' ? 60 : 1)); return sp;
       })
       .replace(/(^|\s)(?:spread|daily)(?=\s|$)/iu, (_, sp) => { spread = true; return sp; })
+      .replace(/(^|\s)(?:every ?day|daily habit|habit)(?=\s|$)/iu, (_, sp) => { habit ||= {}; return sp; })
+      .replace(/(^|\s)(?:before bed|at bedtime|evening routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'bed' }; return sp; })
+      .replace(/(^|\s)(?:after waking( up)?|after wake ?up|morning routine)(?=\s|$)/iu, (_, sp) => { habit = { when: 'wake' }; return sp; })
+      .replace(/(^|\s)(?:when (?:I )?(?:get|arrive) home|arriving home|when home)(?=\s|$)/iu, (_, sp) => { habit = { when: 'home' }; return sp; })
       .replace(/(^|\s)(weekends?|weekdays?|víkend|vikend)(?=\s|$)/iu, (_, sp, w) => { days = /^week(end|ends)$|^v/i.test(w) ? [0, 6] : [1, 2, 3, 4, 5]; return sp; })
       .replace(/(^|\s)during\s+([\p{L}][\p{L}\p{N}_-]*)/iu, (_, sp, w) => { duringEv = [eventTitles().find(x => U.norm(x) === U.norm(w)) || w]; return sp; })
       .replace(/(^|\s)#([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
@@ -546,7 +586,7 @@ function addTasks(text) {
     if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
     S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
       ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}),
-      ...(days ? { days } : {}), ...(evRel ? { evRel } : {}), ...(duringEv ? { duringEv } : {}),
+      ...(days ? { days } : {}), ...(evRel ? { evRel } : {}), ...(habit ? { habit } : {}), ...(duringEv ? { duringEv } : {}),
       ...(due ? { due } : {}), ...(dueTime ? { dueTime } : {}), ...(spread ? { spread } : {}), ...(perDay ? { perDay } : {}) });
     n++;
   }
@@ -651,7 +691,9 @@ function renderTasks() {
   const today = U.todayKey(), tv = taskView();
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
   const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'due' ? dueSoon(t) : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
-  const open = S.tasks.filter(t => !t.done);
+  const habits = S.tasks.filter(t => t.habit && !t.done && pass(t));
+  const doneToday = id => !!S.days[today]?.habits?.[id];
+  const open = S.tasks.filter(t => !t.done && !t.habit);
   const active = open.filter(t => !isLater(t) && !blockedNow(t));
   const shown = active.filter(pass), later = open.filter(t => isLater(t) && !blockedNow(t) && pass(t));
   const blocked = open.filter(t => blockedNow(t) && pass(t));
@@ -668,7 +710,7 @@ function renderTasks() {
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
-      <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
+      <button class="chk ${t.done || (t.habit && doneToday(t.id)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
         <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}">${esc(dueText(t))}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
       ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
@@ -686,11 +728,12 @@ function renderTasks() {
   const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ['due', 'Due soon', count(dueSoon)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>habit</b>, <b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
     ${body}
+    ${habits.length ? `<section class="tgroup"><h4>Habits<small>${habits.filter(t => doneToday(t.id)).length} of ${habits.length} done today</small></h4><ul class="tasks">${habits.map(row).join('')}</ul></section>` : ''}
     ${later.length ? section('Later', later) : ''}
     ${blocked.length ? section('Blocked', blocked) : ''}
     ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
@@ -769,6 +812,11 @@ function openTaskEdit(t) {
     ${t.block?.kind === 'manual' ? `<input type="text" id="tbnote" data-id="${id}" value="${esc(t.block.note || '')}" placeholder="Waiting for… (optional)">` : ''}
     ${t.block?.kind === 'until' ? `<div class="times due2"><label>Date<input type="date" id="tbuntil" data-id="${id}" value="${t.block.until || ''}"></label><label>Time<input type="time" id="tbtime" data-id="${id}" value="${t.block.untilTime || ''}"></label></div>` : ''}
     ${t.block?.kind === 'task' ? `<select id="tbtask" data-id="${id}"><option value="">Choose a task…</option>${S.tasks.filter(x => !x.done && x.id !== id && x.block?.task !== id).map(x => `<option value="${x.id}" ${t.block.task === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>
+
+    <section><p class="lbl">Repeat ${tip('A habit comes back every day (or on the days you pick below). Ticking it off counts for that day only. For a habit in one place, set Where.')}</p>
+    <div class="seg">${[['', 'Once'], ['habit', 'Habit']].map(([v, l]) => `<button class="${!!t.habit === !!v ? 'on' : ''}" data-act="thabit" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${t.habit ? `<div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${(t.habit.when || '') === v ? 'on' : ''}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${t.habit.when === 'after' ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}` : ''}</section>
 
     <section><p class="lbl">When ${tip('Not before / Done by limit the time of day, e.g. opening hours. Only on: a single day.')}</p>
     <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
@@ -891,7 +939,7 @@ function renderSettings() {
     ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="pr-add">+ Add transfer point</button>
     <label>Google Maps API key ${tip('Stored only on this phone.')}<input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
-    <button class="mini" data-act="test-key">Test key</button>
+    <button class="mini" data-act="test-key" data-needs='[data-bind="settings.apiKey"]'>Test key</button>
     <details><summary>How to get a free key (~5 min)</summary><ol class="steps">
       <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>, create a project and add a billing account (the monthly free tier easily covers personal use).</li>
       <li>APIs & Services → Library → enable <b>Routes API</b>.</li>
@@ -955,7 +1003,10 @@ function openAddEvent() {
 
 // ───────────────────────── actions ─────────────────────────
 const act = {
-  tab({ v }) { view = v; if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) return replan(); refreshIfStale(); } render(); window.scrollTo(0, 0); },
+  tab({ v }) {
+    view = v; render(); window.scrollTo(0, 0);
+    if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) replan(); else refreshIfStale(); }
+  },
   day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
   replan() { replan(); },
@@ -1110,6 +1161,7 @@ const act = {
   },
   tdone({ id }) {
     const t = findTask(id);
+    if (t.habit) { const d = getDay(U.todayKey()); d.habits ||= {}; d.habits[id] ? delete d.habits[id] : (d.habits[id] = true); touch(); return render(); }
     t.done = !t.done; t.done ? (t.doneAt = Date.now()) : delete t.doneAt;
     touch(); render();
   },
@@ -1127,6 +1179,8 @@ const act = {
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
+  thwhen({ id, v }) { const t = findTask(id); t.habit = { ...(t.habit || {}), when: v || undefined }; if (v !== 'after') delete t.habit.after; touch(); refreshTaskEdit(t); },
   tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },
   tday1({ id, v }) {
     const t = findTask(id), n = +v, d = t.days || [];
@@ -1351,6 +1405,7 @@ function onBind(e) {
     touch(); syncTaskChips(t); return;
   }
   if (el.id === 'iname') { const th = S.settings.things[+el.dataset.i]; if (th && el.value.trim()) { th.name = el.value.trim(); save(); } return; }
+  if (el.id === 'thafter') { if (e.type !== 'change') return; const t = findTask(el.dataset.id); if (t?.habit) { t.habit.after = el.value || undefined; touch(); } return; }
   if (el.id === 'tevtitle' || el.id === 'twith') {
     const t = findTask(el.dataset.id); if (!t) return;
     if (el.id === 'tevtitle') { if (t.evRel) t.evRel.title = el.value.trim(); }

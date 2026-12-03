@@ -277,10 +277,26 @@ export async function buildPlan(key, progress = () => {}) {
   // preferences: only on some days of the week, before/after a certain event
   const weekday = new Date(U.at(key, '12:00')).getDay();
   const evMatch = t => t.evRel ? active.filter(e => e.kind !== 'move' && U.norm(e.title).includes(U.norm(t.evRel.title))) : null;
+  // habits: come back every day, anchored to waking up, bedtime, getting home, or another task
+  const wakeAt = wake || dayStart;
+  const homeAt = zones.find((z, i) => z.place === 'home' && i > 0 && zones[i - 1].place !== 'home' && z.start >= planStart)?.start;
+  const habitOk = t => {
+    if (!t.habit) return true;
+    if (d.habits?.[t.id]) return false; // done today
+    const w = t.habit.when;
+    if (w === 'home') return !!homeAt;
+    if (w === 'wake') return wakeAt + 30 * MIN > planStart;
+    return true;
+  };
+  const followIds = t => {
+    const a = t.habit?.after; if (!a) return [];
+    return S.tasks.filter(x => x.id !== t.id && !x.done && (a.startsWith('cat:') ? x.cat === a.slice(4) : x.id === a)).map(x => x.id);
+  };
   const tasks = S.tasks
     .filter(t => !t.days?.length || t.days.includes(weekday))
+    .filter(habitOk)
     .filter(t => !t.evRel || evMatch(t).length)
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 1 && !blockedToday(t))
+    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && (t.habit || t.remaining - (reserved[t.id] || 0) >= 1) && !blockedToday(t))
     .map((t, i) => {
       const w = taskWindow(t);
       const em = evMatch(t);
@@ -291,7 +307,12 @@ export async function buildPlan(key, progress = () => {}) {
       if (t.block?.kind === 'until' && (t.block.until || today) === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
       const dep = t.block?.kind === 'task' ? S.tasks.find(x => x.id === t.block.task) : null;
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
-      return { id: t.id, title: t.title, remaining: Math.max(1, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,
+      const hw = t.habit?.when, hx = {};
+      if (hw === 'wake') { w.winStart = Math.max(w.winStart, wakeAt); w.winEnd = Math.min(w.winEnd, wakeAt + 60 * MIN); hx.morning = true; }
+      if (hw === 'bed') { w.winStart = Math.max(w.winStart, dayEnd - 90 * MIN); hx.late = true; }
+      if (hw === 'home') { w.winStart = Math.max(w.winStart, homeAt); w.winEnd = Math.min(w.winEnd, homeAt + 60 * MIN); }
+      if (hw === 'after') hx.follows = followIds(t);
+      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : share(t)) * MIN, prio: t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), habit: !!t.habit, ...hx, order: i, first: !!t.first,
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,
@@ -324,6 +345,13 @@ export async function buildPlan(key, progress = () => {}) {
     if (tasks.some(t => t.needs.includes(th.id))) questions.push({ kind: 'carry', thing: th.id, name: th.name, awayMin: Math.round(awayFree / MIN) });
   }
   for (const t of S.tasks) delete t.first;
+  // "after a task" habits only when such a task is planned today; morning habits fit into getting ready
+  const listed = new Set(tasks.map(t => t.id));
+  for (let i = tasks.length - 1; i >= 0; i--) {
+    const t = tasks[i];
+    if (t.follows) { t.follows = t.follows.filter(id => listed.has(id)); if (!t.follows.length) tasks.splice(i, 1); }
+  }
+  if (ready) ready.okTasks = tasks.filter(t => t.morning).map(t => t.id);
 
   progress('Fitting tasks…');
   const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried, thingAt,
@@ -495,7 +523,7 @@ export async function buildPlan(key, progress = () => {}) {
 
   return {
     blocks, planStart, dayEnd, questions, warnings: [...new Set([...warnings, ...res.warnings])],
-    unplaced: res.unplaced, bring: [...bringTop], wake, allDay: d.events.filter(e => e.allDay).map(e => e.title),
+    unplaced: res.unplaced, bring: [...bringTop], wake, wakeAt, bedAt: dayEnd, allDay: d.events.filter(e => e.allDay).map(e => e.title),
     createdAt: now, origin: origin?.label || null, zones,
   };
 }
