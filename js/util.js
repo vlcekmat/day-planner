@@ -9,7 +9,10 @@ export const at = (key, hm) => {
 };
 export const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return keyOf(new Date(y, m - 1, d + n)); };
 export const ceil5 = t => Math.ceil(t / (5 * MIN)) * 5 * MIN;
-export const fmt = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** Language for dates and times, set from Settings > Appearance. */
+export let LOC = [];
+export const setLoc = l => { LOC = l; };
+export const fmt = t => new Date(t).toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' });
 export const dur = min => {
   min = Math.max(0, Math.round(min));
   if (min < 60) return `${min} min`;
@@ -28,9 +31,9 @@ export function dayLabel(key) {
   if (key === t) return 'Today';
   if (key === addDays(t, 1)) return 'Tomorrow';
   if (key === addDays(t, -1)) return 'Yesterday';
-  return new Date(at(key, '12:00')).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(at(key, '12:00')).toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' });
 }
-export const dateLong = key => new Date(at(key, '12:00')).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+export const dateLong = key => new Date(at(key, '12:00')).toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
 
 export function getPosition(timeout = 6000) {
   return new Promise(res => {

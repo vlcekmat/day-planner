@@ -7,6 +7,8 @@ import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleOption, removeTitleOption, placeLabel, eventRule } from './plan.js';
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
+import { startI18n, lang, locale } from './i18n.js';
+U.setLoc(locale());
 
 const { MIN, esc } = U;
 const $ = s => document.querySelector(s);
@@ -419,7 +421,7 @@ let weekView = false;
 const WEEK_ICON = svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/>');
 function renderWeek() {
   const today = U.todayKey(), st = S.settings, n = Math.max(7, +st.planDays || 7), risks = deadlineRisks();
-  const dt = (k, o) => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, o);
+  const dt = (k, o) => new Date(U.at(k, '12:00')).toLocaleDateString(U.LOC, o);
   const wname = (k, i) => i < 2 ? U.dayLabel(k) : dt(k, { weekday: 'long' }).replace(/^./, c => c.toUpperCase());
   const short = k => dt(k, { day: 'numeric', month: 'short' });
   const H0 = 6, H1 = 24, pct = (k, t) => Math.max(0, Math.min(100, ((t - U.at(k, '00:00')) / 3600e3 - H0) / (H1 - H0) * 100));
@@ -460,7 +462,7 @@ function weekStrip() {
   const w0 = weekStart(curDay), today = U.todayKey();
   const days = Array.from({ length: 7 }, (_, i) => U.addDays(w0, i));
   const idx = days.indexOf(curDay);
-  const nm = k => new Date(U.at(k, '12:00')).toLocaleDateString(undefined, { weekday: 'narrow' });
+  const nm = k => new Date(U.at(k, '12:00')).toLocaleDateString(U.LOC, { weekday: 'narrow' });
   return `<div class="stripbar"><div class="wstrip" id="wstrip" data-week="${w0}" data-i="${idx}" style="--i:${idx}"><i class="wcur"></i>${days.map(k => `<button class="${k === today ? 'tday' : ''}${k === curDay ? ' on' : ''}" data-act="goday" data-k="${k}" ${k < today ? 'disabled' : ''}><small>${esc(nm(k))}</small><b>${+k.slice(8)}</b></button>`).join('')}</div></div>`;
 }
 /** Draw the day but keep the week strip itself: replacing it would cut the marker's slide short
@@ -501,7 +503,7 @@ function renderToday() {
   const st = S.settings;
   let h = `<header class="top">
     <button class="nav" data-act="day" data-n="-1" aria-label="Previous day" ${curDay <= U.todayKey() ? 'disabled' : ''}>‹</button>
-    <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
+    <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${new Date(U.at(curDay, '12:00')).toLocaleDateString(U.LOC, { day: 'numeric', month: 'long' })}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
@@ -577,7 +579,7 @@ function renderToday() {
     h += `<div class="card-box"><div class="cb-head"><b>Didn't fit today</b>${tip('These stay on your list and come back tomorrow.')}</div>
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
-  h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}</p>`;
+  h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString(U.LOC, { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}</p>`;
   paintDay(h);
   if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
 }
@@ -1715,6 +1717,8 @@ function renderSettings() {
     look: `<p class="lbl">Light or dark</p>
     <div class="seg">${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
     <p class="muted small">Automatic follows your phone.</p>
+    <p class="lbl">Language</p>
+    <div class="seg" data-noi18n>${[['auto', 'Automatic'], ['en', 'English'], ['cs', 'Čeština']].map(([v, l]) => `<button class="${(st.lang || 'auto') === v ? 'on' : ''}" data-act="look-lang" data-v="${v}">${v === 'auto' ? (lang() === 'cs' ? 'Automaticky' : 'Automatic') : l}</button>`).join('')}</div>
     <p class="lbl">Colour</p>
     <div class="swatches">${ACCENTS.map(([v, l, c]) => `<button class="${(st.accent || 'violet') === v ? 'on' : ''}" style="--sw:${c}" data-act="look-accent" data-v="${v}"><i></i>${l}</button>`).join('')}</div>`,
     places: `
@@ -2192,6 +2196,7 @@ const act = {
     save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
   'look-mode'({ v }) { S.settings.theme = v; save(); applyTheme(); render(); },
+  'look-lang'({ v }) { S.settings.lang = v; save(); location.reload(); }, // a clean redraw in the new language
   'look-accent'({ v }) { S.settings.accent = v; save(); applyTheme(); render(); },
   'set-open'({ k }) { view = 'settings'; setPage = k; render(); window.scrollTo(0, 0); },
   'set-page'({ k }) { setPage = k || null; render(); window.scrollTo(0, 0); },
@@ -2636,6 +2641,7 @@ latestVersion().then(v => { if (v && v !== VERSION) toast(`Version ${v} is avail
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
+startI18n();
 if (!handleHash()) {
   const d = getDay(curDay);
   if (hasFeeds()) autoSync();

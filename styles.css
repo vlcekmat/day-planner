@@ -649,3 +649,4 @@ ol.route li.st-walk, ol.route li.st-park { color: var(--muted); }
 .stripbar .wstrip { margin: 0; }
 #daybody { padding-top: 4px; }
 .top, .stripbar { background: color-mix(in srgb, var(--bg) 97%, transparent); }
+.chips[hidden] { display: none !important; }
