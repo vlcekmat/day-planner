@@ -372,7 +372,7 @@ function renderToday() {
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
-  </header>`;
+  </header>${isToday ? '' : `<button class="totoday" data-act="goto-today">‹ Back to today</button>`}`;
 
   if (!st.onboarded) h += welcomeCard();
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
@@ -1582,11 +1582,12 @@ function openAddEvent() {
 const act = {
   tab({ v }) {
     if (v === 'settings') setPage = null;
+    if (v === 'today' && view === 'today') { curDay = U.todayKey(); weekView = false; scrollNow = true; render(); return; } // tap Plan again: back to today, at now
     view = v; render(); window.scrollTo(0, 0);
     if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) replan(); else refreshIfStale(); }
   },
   day({ n }) { curDay = U.addDays(curDay, +n); if (curDay < U.todayKey()) curDay = U.todayKey(); scrollNow = true; render(); refreshIfStale(); },
-  'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
+  'goto-today'() { curDay = U.todayKey(); weekView = false; scrollNow = true; render(); refreshIfStale(); },
   replan() { // always the whole week: the day you're on first, the rest right after
     for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
     if (weekView || curDay < U.todayKey()) curDay = U.todayKey();
