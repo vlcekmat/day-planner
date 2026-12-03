@@ -1499,27 +1499,8 @@ function renderSettings() {
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
     <button class="danger" data-act="reset">${resetArmed ? 'Tap again to erase everything' : 'Erase all data'}</button>
   `,
-    app: `
-    <p class="small ${S.sync?.error ? 'bad' : 'muted'}">${!hasFeeds() ? 'Not connected yet.' : S.sync?.error ? 'Last sync problem: ' + esc(S.sync.error) : S.sync?.at ? `Synced ${new Date(S.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${S.sync.count} event${S.sync.count === 1 ? '' : 's'} today` : 'Not synced yet.'}</p>
-    <details ${hasFeeds() ? '' : 'open'}><summary>Set up (one time, about 5 minutes)</summary>
-    <ol class="steps">
-      <li><b>Create your relay</b> (lets this app read your calendar link). Go to <a href="https://dash.cloudflare.com/sign-up/workers-and-pages" target="_blank" rel="noopener">Cloudflare</a> and sign up for free. Open <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Create Worker</b>, name it e.g. <code>calendar-relay</code> → <b>Deploy</b>. Then <b>Edit code</b>, replace everything with the code below and press <b>Deploy</b> again.
-        <button class="mini" data-act="copy" data-v="${esc(workerCode(location.origin))}">Copy relay code</button>
-        <details><summary>Show code</summary><pre class="code">${esc(workerCode(location.origin))}</pre></details></li>
-      <li>Paste the worker's address (looks like <code>https://calendar-relay.yourname.workers.dev</code>):
-        <input type="text" ${bind('settings.relay', st.relay)} placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off"></li>
-      <li>On your iPhone open the <b>Calendar</b> app → <b>Calendars</b> → tap <b>(i)</b> next to a calendar → turn on <b>Public Calendar</b> → <b>Share Link…</b> → <b>Copy</b>. Paste it below. Repeat for every calendar you want planned.</li>
-    </ol>
-</details>
-    <p class="lbl">Calendar links ${tip('Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.')}</p>
-    ${(st.icalFeeds || []).map((f, i) => `<div class="pr"><input type="text" ${bind(`settings.icalFeeds.${i}.name`, f.name)} placeholder="Name"><input type="text" ${bind(`settings.icalFeeds.${i}.url`, f.url)} placeholder="webcal://p…-caldav.icloud.com/published/…" autocapitalize="off"><button class="mini danger" data-act="feed-del" data-i="${i}">✕</button></div>`).join('')}
-    <button class="mini" data-act="feed-add">+ Add calendar link</button>
-    <button data-act="sync-now">Sync now</button>
-    <details><summary>Other ways to add events</summary>
-      <button data-act="add-event">+ Add an event manually</button>
-      <button data-act="clip">Import events from clipboard</button>
-    </details>
-  `,
+    app: `<p class="small">Version <b>${VERSION}</b> · <span id="latest" class="muted">checking for updates…</span></p>
+    <button class="primary" data-act="update">Reload latest version</button>`,
   };
   main.innerHTML = `<header class="top"><button class="nav" data-act="set-page" data-k="" aria-label="Back to settings">‹</button><div class="ttl left"><b>${SET_PAGES.find(x => x[0] === setPage)[1]}</b></div></header>
     <section class="setpage">${pages[setPage]}</section>`;
