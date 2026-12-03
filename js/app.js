@@ -1217,8 +1217,13 @@ const act = {
     const n = addTasks(ta.value, { asHabit: view === 'habits' });
     ta.value = ''; ta.style.height = '';
     if (!n) return;
+    if (n === 1) { // one new task or habit: open it right away to fine-tune
+      const t = S.tasks[S.tasks.length - 1];
+      if (view !== 'tasks' && view !== 'habits') closeSheet(); else render();
+      ta.blur(); return openTaskEdit(t);
+    }
     if (view === 'tasks' || view === 'habits') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
-    toast(n === 1 ? 'Task added' : `${n} tasks added`);
+    toast(`${n} ${view === 'habits' ? 'habits' : 'tasks'} added`);
   },
   tdone({ id }) {
     const t = findTask(id);
@@ -1321,7 +1326,7 @@ const act = {
     closeSheet(); render();
   },
   'edit-task'({ id }) { const t = findTask(id); if (t) openTaskEdit(t); },
-  tsave({ id }) { const t = findTask(id); const v = $('#ttitle').value.trim(); if (v) t.title = v; touch(); closeSheet(); render(); },
+  tsave({ id }) { const t = findTask(id); const v = $('#ttitle').value.trim(); if (v) t.title = v; touch(); closeSheet(); render(); if (view === 'today') replan(); },
   ttop({ id }) { const i = S.tasks.findIndex(t => t.id === id); S.tasks.unshift(...S.tasks.splice(i, 1)); touch(); editing() ? refreshTaskEdit(findTask(id)) : (closeSheet(), render()); },
   tdel({ id }) { S.tasks = S.tasks.filter(t => t.id !== id); touch(); closeSheet(); render(); },
   'clear-done'() { S.tasks = S.tasks.filter(t => !t.done); save(); render(); },
