@@ -650,3 +650,11 @@ ol.route li.st-walk, ol.route li.st-park { color: var(--muted); }
 #daybody { padding-top: 4px; }
 .top, .stripbar { background: color-mix(in srgb, var(--bg) 97%, transparent); }
 .chips[hidden] { display: none !important; }
+/* undo: floats bottom-left (above "Today" when that's showing) after a change */
+#undobtn { position: fixed; left: 18px; bottom: calc(90px + var(--safe-b)); z-index: 9; display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 18px 0 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  color: var(--text); font-size: 16px; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / .18);
+  opacity: 0; transform: translate3d(0, 16px, 0) scale(.92); pointer-events: none; transition: opacity .25s ease, transform .4s cubic-bezier(.22,1,.36,1), bottom .35s cubic-bezier(.22,1,.36,1); }
+#undobtn svg { width: 19px; height: 19px; }
+#undobtn.show { opacity: 1; transform: none; pointer-events: auto; }
+body:has(#todaybtn.show) #undobtn { bottom: calc(146px + var(--safe-b)); }

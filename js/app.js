@@ -165,11 +165,11 @@ const ICONS = {
   settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
 const MODE_ICONS = {
-  car: svg('<path d="M5 17H3.5v-4.2L6 7h12l2.5 5.8V17H19"/><path d="M3.5 12.8h17"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>'),
-  transit: svg('<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 6.5h6M8.5 21l1-3M15.5 21l-1-3"/><path d="M8.5 14.5h.01M15.5 14.5h.01" stroke-width="2.6"/>'),
-  walk: svg('<circle cx="13" cy="4.5" r="1.8"/><path d="M9.5 21l2.8-6.2 2.7 2.7V21"/><path d="M7 12.5l2.6-4.2 4.2 1.2 2.2 3.5"/><path d="M12.3 14.8l-.9-5"/>'),
-  bike: svg('<circle cx="6" cy="16" r="3.5"/><circle cx="18" cy="16" r="3.5"/><path d="M6 16l4-7h5l3 7M10 9l4 7M13.5 6h2.5"/>'),
-  park: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M10 16.5v-9h3a2.6 2.6 0 0 1 0 5.2h-3"/>'),
+  car: svg('<path d="M5 17H3.6a.6.6 0 0 1-.6-.6v-3.2c0-.7.4-1.3 1-1.6l1.3-.6 1.7-3.4A2 2 0 0 1 8.8 6.5h6.4a2 2 0 0 1 1.8 1.1l1.7 3.4 1.3.6c.6.3 1 .9 1 1.6v3.2a.6.6 0 0 1-.6.6H19"/><path d="M5.5 11h13"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>'),
+  transit: svg('<rect x="4.5" y="3" width="15" height="15.5" rx="3"/><path d="M4.5 11.5h15"/><path d="M8 6.5h8"/><path d="M7.5 21v-2.5M16.5 21v-2.5"/><circle cx="8.2" cy="15" r=".9" fill="currentColor" stroke="none"/><circle cx="15.8" cy="15" r=".9" fill="currentColor" stroke="none"/>'),
+  walk: svg('<circle cx="13.2" cy="4.2" r="1.9"/><path d="M12.4 8.2 11 13.4"/><path d="M11 13.4l-1.6 3.4-2.6 3.7"/><path d="M11 13.4l2.7 2.6.8 4.5"/><path d="M12.3 8.6l2.9 2.4 2.6.4"/><path d="M12.3 8.6 9.6 10.4l-1 3"/>'),
+  bike: svg('<circle cx="5.8" cy="16" r="3.6"/><circle cx="18.2" cy="16" r="3.6"/><path d="M5.8 16 9.5 9h6.2l2.5 7"/><path d="M9.5 9l3 7h-6.7"/><path d="M12.5 16l3.2-7"/><path d="M8.5 6.5h2.5M14.5 6h2.5l-1.3 3"/>'),
+  park: svg('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M10 17V7.5h3.2a3 3 0 0 1 0 6H10"/>'),
 };
 const modeIcon = m => MODE_ICONS[m === 'best' ? 'transit' : m] || MODE_ICONS.transit;
 
@@ -2196,6 +2196,17 @@ const act = {
     save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
   'look-mode'({ v }) { S.settings.theme = v; save(); applyTheme(); render(); },
+  undo() {
+    clearTimeout(settleT); settle(); // anything not yet recorded counts as the last change
+    const prev = undoStack.pop(); if (!prev) { $('#undobtn')?.classList.remove('show'); return toast('Nothing to undo'); }
+    const o = JSON.parse(prev);
+    S.tasks = o.tasks; S.settings = o.settings; S.eventRules = o.eventRules; S.places = o.places; S.placeOptions = o.placeOptions; S.days = o.days;
+    stableUser = userPart(); stableFull = fullPart();
+    dirty = true; S.tasksAt = Date.now(); saveNow(); applyTheme();
+    if (sheetOpen) closeSheet();
+    render(); refreshSoon(); toast('Undone');
+    if (undoStack.length) showUndo(); else $('#undobtn')?.classList.remove('show');
+  },
   'look-lang'({ v }) { S.settings.lang = v; save(); location.reload(); }, // a clean redraw in the new language
   'look-accent'({ v }) { S.settings.accent = v; save(); applyTheme(); render(); },
   'set-open'({ k }) { view = 'settings'; setPage = k; render(); window.scrollTo(0, 0); },
@@ -2501,8 +2512,27 @@ document.addEventListener('click', e => {
   if (!el) return;
   if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
   const fn = act[el.dataset.act];
-  if (fn) { e.stopPropagation(); fn({ ...el.dataset }, el); }
+  if (fn) { e.stopPropagation(); fn({ ...el.dataset }, el); if (el.dataset.act !== 'undo') settleSoon(); }
 });
+// ── undo: every change keeps the state from before it; the Undo button steps back one change at a time ──
+const userPart = () => JSON.stringify({ t: S.tasks, s: S.settings, r: S.eventRules, p: S.places, o: S.placeOptions,
+  d: Object.fromEntries(Object.entries(S.days).map(([k, d]) => [k, { ...d, plan: undefined, better: undefined, betterNo: undefined, planNote: undefined }])) });
+const fullPart = () => JSON.stringify({ tasks: S.tasks, settings: S.settings, eventRules: S.eventRules, places: S.places, placeOptions: S.placeOptions, days: S.days });
+let undoStack = [], stableUser = userPart(), stableFull = fullPart(), settleT = null;
+/** After a change settles, remember how things were before it (replans alone don't count as a change). */
+function settle() {
+  const u = userPart();
+  if (u !== stableUser) { undoStack.push(stableFull); if (undoStack.length > 30) undoStack.shift(); stableUser = u; showUndo(); }
+  stableFull = fullPart();
+}
+function settleSoon() { clearTimeout(settleT); settleT = setTimeout(settle, 350); }
+function showUndo() {
+  let b = $('#undobtn');
+  if (!b) { b = document.createElement('button'); b.id = 'undobtn'; b.dataset.act = 'undo'; document.body.appendChild(b); }
+  b.innerHTML = `${svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>')}<span>Undo</span>`;
+  b.classList.add('show');
+  clearTimeout(showUndo.t); showUndo.t = setTimeout(() => b.classList.remove('show'), 8000);
+}
 function onBind(e) {
   const el = e.target;
   if (['tafter', 'tbefore', 'tday', 'tdue', 'tduetime'].includes(el.id)) {
@@ -2562,6 +2592,9 @@ function onBind(e) {
 }
 document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
+document.addEventListener('change', settleSoon);
+addEventListener('pointerup', () => setTimeout(settleSoon, 50)); // drags and swipes
+document.addEventListener('focusout', settleSoon); // typed names
 $('#sheet .backdrop').addEventListener('click', () => { if (wiz) wizClose(); else closeSheet(); });
 addEventListener('scroll', () => $('#tipbox')?.remove(), true);
 
