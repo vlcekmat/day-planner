@@ -1,6 +1,7 @@
 :root {
   --bg: #f4f3f8; --panel: #fff; --text: #1b1a22; --muted: #7a7888; --line: #e4e2ec;
-  --accent: #5b4cf0; --accent-soft: #ebe8ff;
+  --accent-l: #5b4cf0; --accent-d: #8f84ff;
+  --accent: var(--accent-l); --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--panel));
   --event: #3b82f6; --event-bg: #e8f0ff;
   --travel: #f08c2e; --travel-bg: #fff2e4;
   --meal: #18a46b; --meal-bg: #e3f7ee;
@@ -9,14 +10,29 @@
   --r: 14px; --safe-b: env(safe-area-inset-bottom); --safe-t: env(safe-area-inset-top);
   color-scheme: light dark;
 }
+/* dark: follows the phone unless you pick light or dark in Settings > Appearance */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-mode="light"]) {
     --bg: #111015; --panel: #1d1b24; --text: #f1f0f6; --muted: #9b98aa; --line: #2e2b38;
-    --accent: #8f84ff; --accent-soft: #2a2550;
-    --event-bg: #182540; --travel-bg: #3a2614; --meal-bg: #12301f; --task-bg: #2a1f45;
-    --q-bg: #332b0f; --q-line: #6b5a1a;
+    --accent: var(--accent-d); --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--panel));
+    --event-bg: #182540; --travel-bg: #3a2614; --meal-bg: #12301f; --task-bg: #2a1f45; --fun-bg: #3a1840;
+    --q-bg: #332b0f; --q-line: #6b5a1a; color-scheme: dark;
   }
 }
+:root[data-mode="dark"] {
+  --bg: #111015; --panel: #1d1b24; --text: #f1f0f6; --muted: #9b98aa; --line: #2e2b38;
+  --accent: var(--accent-d); --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  --event-bg: #182540; --travel-bg: #3a2614; --meal-bg: #12301f; --task-bg: #2a1f45; --fun-bg: #3a1840;
+  --q-bg: #332b0f; --q-line: #6b5a1a; color-scheme: dark;
+}
+:root[data-mode="light"] { color-scheme: light; }
+/* accent colours */
+:root[data-accent="blue"] { --accent-l: #2f6fec; --accent-d: #6ea2ff; }
+:root[data-accent="teal"] { --accent-l: #0f8f87; --accent-d: #3cc7bd; }
+:root[data-accent="green"] { --accent-l: #1f9d55; --accent-d: #4cc983; }
+:root[data-accent="orange"] { --accent-l: #dc6414; --accent-d: #ff9a52; }
+:root[data-accent="pink"] { --accent-l: #d6337a; --accent-d: #ff74b0; }
+:root[data-accent="graphite"] { --accent-l: #474656; --accent-d: #bdbbcb; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 body { padding-bottom: calc(76px + var(--safe-b)); min-height: 100dvh; }
@@ -163,7 +179,7 @@ label.btn { color: var(--text); font-size: 16px; margin: 0; }
 #tabs button.on { color: var(--accent); font-weight: 600; }
 
 #tabs em { position: absolute; top: 4px; left: calc(50% + 8px); background: var(--bad); color: #fff; font-style: normal; font-size: 11px; border-radius: 999px; padding: 0 6px; line-height: 18px; }
-#fab { position: fixed; right: 18px; bottom: calc(84px + var(--safe-b)); width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 30px; padding: 0; box-shadow: 0 6px 20px rgba(91,76,240,.45); z-index: 9; }
+#fab { position: fixed; right: 18px; bottom: calc(84px + var(--safe-b)); width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 30px; padding: 0; box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 45%, transparent); z-index: 9; }
 
 /* sheet */
 #sheet { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
@@ -272,7 +288,7 @@ main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-sh
 .row.break .tm b { font-weight: 400; color: var(--muted); font-size: 12px; }
 .row.break .brk { flex: 1; padding: 2px 12px; font-size: 12px; color: var(--muted); border-left: 2px dotted var(--line); margin-left: 6px; }
 :root { --fun: #d946ef; --fun-bg: #fbe8fd; }
-@media (prefers-color-scheme: dark) { :root { --fun-bg: #3a1840; } }
+
 .row.fun .card, .row.task.fun .card { background: var(--fun-bg); border-color: var(--fun); }
 .row.break .tm { padding-top: 2px; }
 .due { font-weight: 600; color: var(--muted); }
@@ -499,3 +515,15 @@ details.adv > summary { color: var(--muted); font-weight: 600; }
 .notice.ask { border-left-color: var(--q-line, #f2d675); }
 .notice.ask .nh { padding-bottom: 12px; }
 .notice.ask .pill { flex: none; }
+.swipebg.edit { justify-content: flex-start; padding-right: 0; padding-left: 18px; background: color-mix(in srgb, var(--accent) 50%, var(--panel)); }
+.swipebg.edit.arm { background: var(--accent); }
+/* keep "Didn't fit" close to the timeline; the room for the + button goes at the very end instead */
+.timeline { padding-bottom: 6px; }
+.timeline + .card-box { margin-top: 10px; }
+main { padding-bottom: calc(96px + var(--safe-b, 0px)); }
+
+/* appearance picker */
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.swatches button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border-radius: 14px; font-size: 13px; }
+.swatches button i { width: 30px; height: 30px; border-radius: 50%; background: var(--sw); }
+.swatches button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

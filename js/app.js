@@ -1437,9 +1437,23 @@ let mealOpen = null;
 
 // ───────────────────────── settings ─────────────────────────
 let setPage = null;
+const ACCENTS = [['violet', 'Violet', '#5b4cf0'], ['blue', 'Blue', '#2f6fec'], ['teal', 'Teal', '#0f8f87'], ['green', 'Green', '#1f9d55'],
+  ['orange', 'Orange', '#dc6414'], ['pink', 'Pink', '#d6337a'], ['graphite', 'Graphite', '#474656']];
+/** Light/dark and accent colour from Settings > Appearance. */
+function applyTheme() {
+  const st = S.settings, root = document.documentElement;
+  const mode = st.theme || 'auto';
+  if (mode === 'auto') delete root.dataset.mode; else root.dataset.mode = mode;
+  if (!st.accent || st.accent === 'violet') delete root.dataset.accent; else root.dataset.accent = st.accent;
+  // the phone's status bar follows the page background
+  const dark = mode === 'dark' || (mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.setAttribute('content', dark ? '#111015' : '#f4f3f8'); m.removeAttribute('media'); });
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 const SET_PAGES = [
   ['cal', 'Apple Calendar'], ['travel', 'Home and travel'], ['day', 'Your day'], ['breaks', 'Breaks and tasks'],
-  ['fun', 'Time for yourself'], ['meals', 'Meals'], ['places', 'Remembered places'], ['data', 'Backup'], ['app', 'About the app'],
+  ['fun', 'Time for yourself'], ['meals', 'Meals'], ['look', 'Appearance'], ['places', 'Remembered places'], ['data', 'Backup'], ['app', 'About the app'],
 ];
 function setSummary(k) {
   const st = S.settings;
@@ -1449,6 +1463,7 @@ function setSummary(k) {
   if (k === 'breaks') return `${st.breakMin} min between tasks · default task ${st.defaultTaskMin} min`;
   if (k === 'fun') return +st.funMin ? `${U.dur(+st.funMin)} from ${st.funFrom}` : 'Off';
   if (k === 'meals') return MEALS.filter(m => st.meals[m.k]?.on).map(m => m.name).join(', ') || 'None';
+  if (k === 'look') return `${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[st.theme || 'auto']} · ${ACCENTS.find(a => a[0] === (st.accent || 'violet'))[1]}`;
   if (k === 'places') { const n = Object.keys(S.places).length; return n ? `${n} remembered` : 'None yet'; }
   if (k === 'data') return 'Export or restore';
   if (k === 'app') return 'Version ' + VERSION;
@@ -1521,6 +1536,11 @@ function renderSettings() {
       <label class="tog"><b>${m.name}</b><input type="checkbox" data-bind="settings.meals.${m.k}.on" ${c.on ? 'checked' : ''}></label>
       <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div>${mealMore(m.k, c)}</div>`; }).join('')}
   `,
+    look: `<p class="lbl">Light or dark</p>
+    <div class="seg">${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button class="${(st.theme || 'auto') === v ? 'on' : ''}" data-act="look-mode" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="muted small">Automatic follows your phone.</p>
+    <p class="lbl">Colour</p>
+    <div class="swatches">${ACCENTS.map(([v, l, c]) => `<button class="${(st.accent || 'violet') === v ? 'on' : ''}" style="--sw:${c}" data-act="look-accent" data-v="${v}"><i></i>${l}</button>`).join('')}</div>`,
     places: `
     ${places.length ? places.map(([k, p]) => `<div class="place" data-swipe="place:${esc(k)}"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   `,
@@ -1983,6 +2003,8 @@ const act = {
     if (!S.settings.things.some(x => x.id === id)) S.settings.things.push({ id, name, usually: false });
     save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
+  'look-mode'({ v }) { S.settings.theme = v; save(); applyTheme(); render(); },
+  'look-accent'({ v }) { S.settings.accent = v; save(); applyTheme(); render(); },
   'set-open'({ k }) { view = 'settings'; setPage = k; render(); window.scrollTo(0, 0); },
   'set-page'({ k }) { setPage = k || null; render(); window.scrollTo(0, 0); },
   'item-edit'({ i }) { openItem(+i); },
@@ -2072,20 +2094,21 @@ addEventListener('pointermove', ev => {
   const dx = ev.clientX - swipe.x0, dy = ev.clientY - swipe.y0;
   if (!swipe.on) {
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // scrolling
-    if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      swipe.on = true;
+    const canEdit = /^(task|item):/.test(swipe.el.dataset.swipe);
+    if ((dx < -12 || (dx > 12 && canEdit)) && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      swipe.on = true; swipe.dir = dx < 0 ? -1 : 1;
       const el = swipe.el, host = el.parentElement;
       if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
-      const bg = document.createElement('div'); bg.className = 'swipebg'; bg.innerHTML = '<span>Delete</span>';
+      const bg = document.createElement('div'); bg.className = 'swipebg' + (swipe.dir > 0 ? ' edit' : ''); bg.innerHTML = `<span>${swipe.dir > 0 ? 'Edit' : 'Delete'}</span>`;
       Object.assign(bg.style, { top: el.offsetTop + 'px', left: el.offsetLeft + 'px', width: el.offsetWidth + 'px', height: el.offsetHeight + 'px', borderRadius: getComputedStyle(el).borderRadius });
       host.insertBefore(bg, el); swipe.bg = bg;
       el.classList.add('swiping');
     } else return;
   }
   ev.preventDefault();
-  swipe.dx = Math.min(0, dx);
+  swipe.dx = swipe.dir > 0 ? Math.max(0, dx) : Math.min(0, dx);
   swipe.el.style.transform = `translateX(${swipe.dx}px)`;
-  swipe.bg.classList.toggle('arm', -swipe.dx > swipe.el.offsetWidth * 0.35);
+  swipe.bg.classList.toggle('arm', Math.abs(swipe.dx) > swipe.el.offsetWidth * (swipe.dir > 0 ? 0.25 : 0.35));
 }, { passive: false });
 document.addEventListener('touchmove', ev => { if (swipe?.on) ev.preventDefault(); }, { passive: false });
 const swipeEnd = () => {
@@ -2095,6 +2118,16 @@ const swipeEnd = () => {
   dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
   const el = s0.el, w = el.offsetWidth;
   el.style.transition = 'transform .18s ease';
+  if (s0.dir > 0) { // left to right: open it for editing
+    el.style.transform = '';
+    setTimeout(() => { s0.bg?.remove(); el.style.transition = ''; el.classList.remove('swiping'); }, 190);
+    if (s0.dx > w * 0.25) {
+      const [kind, id] = [el.dataset.swipe.split(':')[0], el.dataset.swipe.slice(el.dataset.swipe.indexOf(':') + 1)];
+      navigator.vibrate?.(10);
+      if (kind === 'task') { const t = findTask(id); if (t) openTaskEdit(t); } else if (kind === 'item') openItem(+id);
+    }
+    return;
+  }
   if (-s0.dx > w * 0.35) {
     el.style.transform = `translateX(${-w - 20}px)`;
     setTimeout(() => swipeDelete(el.dataset.swipe), 170);
