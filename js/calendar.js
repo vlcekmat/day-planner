@@ -45,7 +45,7 @@ export function parseDate(v) {
 }
 
 const pick = (o, ...keys) => { for (const k of keys) if (o[k] != null && o[k] !== '') return o[k]; return null; };
-const truthy = v => v === true || /^(yes|true|1|ano)$/i.test(String(v ?? ''));
+const truthy = v => v === true || /^(yes|true|1|ano|ja|oui|sí|si)$/i.test(String(v ?? ''));
 function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); }
 
 export function parseEvents(text) {

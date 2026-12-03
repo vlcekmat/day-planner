@@ -116,6 +116,8 @@ function applyCheckin() {
 }
 
 // ───────────────────────── calendar import ─────────────────────────
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const de = t => ` <span class="de">(${t})</span>`;
 function doImport(text, quiet) {
   const list = parseEvents(text);
   if (!list.length) { if (!quiet) toast('No events found in that text'); return false; }
@@ -153,6 +155,7 @@ function renderToday() {
     <button class="nav" data-act="day" data-n="-1" aria-label="Previous day">‹</button>
     <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
+    ${STANDALONE ? `<button class="nav cal" data-act="clip" aria-label="Import calendar from clipboard">${ICONS.today}</button>` : ''}
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
   </header>`;
 
@@ -163,8 +166,11 @@ function renderToday() {
     const nEv = d.events.filter(e => !e.allDay).length, nT = S.tasks.filter(t => !t.done).length;
     h += `<div class="empty">
       <p>${nEv} event${nEv === 1 ? '' : 's'} · ${nT} task${nT === 1 ? '' : 's'}</p>
-      <button class="primary" data-act="replan">Plan my day</button>
-      <p class="muted small">Tip: run your <b>“Plan my day”</b> Shortcut to pull in today's calendar automatically (see Settings).</p></div>`;
+      ${STANDALONE ? `<button class="primary" data-act="clip">Import calendar & plan</button>
+      <button data-act="replan">Plan without calendar</button>
+      <p class="muted small">Run your <b>“Plan my day”</b> Shortcut first. It copies today's calendar, then tap the button above (and <b>Paste</b> when iOS asks). Setup steps are in Settings.</p>`
+      : `<button class="primary" data-act="replan">Plan my day</button>
+      <p class="muted small">Tip: run your <b>“Plan my day”</b> Shortcut to pull in today's calendar automatically (see Settings).</p>`}</div>`;
     main.innerHTML = h; return;
   }
 
@@ -399,25 +405,28 @@ function renderSettings() {
 
   <section><h4>Calendar</h4>
     <details ${st.onboarded ? '' : 'open'}><summary>Set up the “Plan my day” Shortcut (one time, ~3 min)</summary>
+    <p class="muted small">German iPhone? The names in <span class="de">(brackets)</span> are what you'll see.</p>
     <ol class="steps">
-      <li>Open the <b>Shortcuts</b> app → <b>＋</b> → name it <b>Plan my day</b>.</li>
-      <li>Add action <b>Find Calendar Events</b>. Tap <i>Add Filter</i> → <b>Start Date</b> <b>is today</b>. Turn <i>Limit</i> off. <small>(To plan tomorrow in the evening use “is in the next 2 days”.)</small></li>
-      <li>Add <b>Repeat with Each</b> (it uses the Calendar Events).</li>
-      <li>Inside the repeat add <b>Dictionary</b> with 5 <i>Text</i> items:
-        <ul><li><code>t</code> → <i>Repeat Item</i> → <b>Title</b></li>
-        <li><code>s</code> → <i>Repeat Item</i> → <b>Start Date</b>, then tap it and set <b>Date Format: ISO 8601</b> (include time)</li>
-        <li><code>e</code> → <b>End Date</b>, same ISO 8601 format</li>
-        <li><code>l</code> → <b>Location</b></li>
-        <li><code>a</code> → <b>Is All Day</b></li></ul></li>
-      <li>After <i>End Repeat</i> add <b>Text</b> containing just the <b>Repeat Results</b> variable.</li>
-      <li>Add <b>URL Encode</b> (encodes the Text).</li>
-      <li>Add <b>Text</b>: <code class="sel">${esc(url)}#cal=</code> followed by the <b>URL Encoded Text</b> variable. <button class="mini" data-act="copy" data-v="${esc(url)}#cal=">Copy</button></li>
-      <li>Add <b>Open URLs</b> (with that Text).</li>
-      <li>Tap the shortcut name → <b>Add to Home Screen</b>. That icon is now your planner: one tap = today's calendar + fresh plan.</li>
+      <li>Open the <b>Shortcuts</b>${de('Kurzbefehle')} app → <b>＋</b> → name it <b>Plan my day</b>.</li>
+      <li>Add action <b>Find Calendar Events</b>${de('Kalenderereignisse suchen')}. Tap <i>Add Filter</i>${de('Filter hinzufügen')} → <b>Start Date</b> <b>is today</b>${de('Startdatum ist heute')}. Turn <i>Limit</i>${de('Begrenzen')} off. <small>(To plan tomorrow in the evening use “is in the next 2 days”.)</small></li>
+      <li>Add <b>Repeat with Each</b>${de('Mit jedem wiederholen')} (it uses the Calendar Events).</li>
+      <li>Inside the repeat add <b>Dictionary</b>${de('Wörterbuch')} with 5 <i>Text</i> items. For each value tap the field → <i>Repeat Item</i>${de('Wiederholungsobjekt')} → tap the bubble → choose:
+        <ul><li><code>t</code> → <b>Title</b>${de('Titel')}</li>
+        <li><code>s</code> → <b>Start Date</b>${de('Startdatum')}, then tap it and set <b>Date Format: ISO 8601</b>${de('Datumsformat')} and turn on <i>Include Time</i>${de('Uhrzeit einschließen')}</li>
+        <li><code>e</code> → <b>End Date</b>${de('Enddatum')}, same ISO 8601 format</li>
+        <li><code>l</code> → <b>Location</b>${de('Ort')}</li>
+        <li><code>a</code> → <b>Is All Day</b>${de('Ist ganztägig')}</li></ul></li>
+      <li>After <i>End Repeat</i>${de('Wiederholung beenden')} add <b>Text</b> containing just the <b>Repeat Results</b>${de('Wiederholungsergebnisse')} variable.</li>
+      ${STANDALONE ? `<li>Add <b>Copy to Clipboard</b>${de('In Zwischenablage kopieren')}. That's the whole shortcut.</li>
+      <li>Daily use: run the shortcut, open this app, tap the <b>calendar icon</b> at the top of Today (or <b>Import calendar & plan</b>) and tap <b>Paste</b>${de('Einsetzen')} when iOS asks.</li>`
+      : `<li>Add <b>URL Encode</b>${de('URL codieren')} (encodes the Text).</li>
+      <li>Add <b>Text</b>: <code class="sel">${esc(url)}#cal=</code> followed by the <b>URL Encoded Text</b>${de('URL-codierter Text')} variable. <button class="mini" data-act="copy" data-v="${esc(url)}#cal=">Copy</button></li>
+      <li>Add <b>Open URLs</b>${de('URLs öffnen')} (with that Text).</li>
+      <li>Tap the shortcut name → <b>Add to Home Screen</b>${de('Zum Home-Bildschirm')}. That icon is now your planner: one tap = today's calendar + fresh plan.</li>`}
     </ol>
     <p class="muted small">Works with every calendar on your iPhone (iCloud, Google, Outlook…). Re-run it any time your calendar changes — your answers and done items are kept.</p>
-    <p class="muted small">Prefer the copy/paste route? End the shortcut with <b>Copy to Clipboard</b> instead and use the button below.</p></details>
-    <button data-act="clip">Import events from clipboard</button>
+    ${STANDALONE ? '' : '<p class="muted small">Using the planner from your Home Screen instead? End the shortcut with <b>Copy to Clipboard</b> instead and use the button below. (Shortcuts can only open links in Safari, which keeps separate data.)</p>'}</details>
+    <button data-act="clip">Import calendar from clipboard</button>
     <button data-act="add-event">+ Add an event manually</button>
   </section>
 
@@ -610,8 +619,9 @@ const act = {
   async clip() {
     try {
       const text = await navigator.clipboard.readText();
-      if (doImport(text)) { view = 'today'; curDay = U.todayKey(); replan(); }
-    } catch { toast('Clipboard not available — allow paste when asked'); }
+      if (!doImport(text, true)) return toast('No calendar events in the clipboard. Run the “Plan my day” Shortcut first');
+      view = 'today'; curDay = U.todayKey(); scrollNow = true; replan();
+    } catch { toast('Couldn’t read the clipboard. Tap Paste when iOS asks'); }
   },
   fab() {
     openSheet(`<h3>Quick add</h3>
