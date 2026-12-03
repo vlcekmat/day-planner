@@ -20,6 +20,9 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
+/** Whole days from key a to key b (b - a). */
+export const daysBetween = (a, b) => Math.round((at(b, '12:00') - at(a, '12:00')) / 864e5);
+
 export function dayLabel(key) {
   const t = todayKey();
   if (key === t) return 'Today';

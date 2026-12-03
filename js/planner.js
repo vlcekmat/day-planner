@@ -87,7 +87,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
 
   // 2) tasks: priority order, earliest gap that fits whole, else split across gaps
   // tasks with a "done by" time go first among equals, so they aren't squeezed out
-  const by = t => Number.isFinite(t.winEnd) ? t.winEnd : 9e15;
+  const by = t => Math.min(Number.isFinite(t.winEnd) ? t.winEnd : 9e15, Number.isFinite(t.dueAt) ? t.dueAt : 9e15);
   const queue = balance([...tasks].sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0) || b.prio - a.prio || by(a) - by(b) || a.order - b.order));
   const brk = breakMin * MIN, focus = Math.max(10, focusMin) * MIN, pause = Math.max(0, pauseMin) * MIN;
   // long tasks get short breaks inside: work time -> time on the clock, and back

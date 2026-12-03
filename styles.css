@@ -275,3 +275,6 @@ main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-sh
 @media (prefers-color-scheme: dark) { :root { --fun-bg: #3a1840; } }
 .row.fun .card, .row.task.fun .card { background: var(--fun-bg); border-color: var(--fun); }
 .row.break .tm { padding-top: 2px; }
+.due { font-weight: 600; color: var(--muted); }
+.due.soon { color: var(--bad); }
+.times.due2 { grid-template-columns: 1.4fr 1fr; }

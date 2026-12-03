@@ -234,7 +234,8 @@ function blockRow(b, now) {
   } else if (b.type === 'meal') {
      sub = U.dur(len) + (b.during ? ` · during ${esc(b.during)}` : '');
   } else {
-    icon = ''; sub = U.dur(len) + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
+    const tk = findTask(b.taskId), dt = tk && !tk.done && tk.due && tk.due <= curDay ? ` · <b class="due soon">${esc(dueText(tk))}</b>` : '';
+    icon = ''; sub = U.dur(len) + dt + (b.part ? ` · part ${b.part}` : '') + (b.partial ? ' · partly done' : '') + (b.during ? ` · during ${esc(b.during)}` : '');
   }
   const chk = (b.type === 'task' || b.type === 'meal')
     ? `<button class="chk ${b.done ? 'on' : ''}" data-act="check" data-id="${b.id}" aria-label="Done">✓</button>` : '';
@@ -439,9 +440,17 @@ function constraintText(t) {
 function addTasks(text) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
-    let where = null, cat = null, after = null, before = null; const needs = [];
+    let where = null, cat = null, after = null, before = null, due = null, dueTime = null, perDay = null, spread = false; const needs = [];
     const hm = (h, m) => `${String(+h).padStart(2, '0')}:${m || '00'}`;
     let txt = raw
+      .replace(/(^|\s)(?:due|deadline)\s+(\S+)(?:\s+(\d{1,2}(?::\d{2})?)(?=\s|$))?/iu, (m0, sp, w, tm) => {
+        const k = parseDay(w); if (!k) return m0;
+        due = k; if (tm) { const [h, mi] = tm.split(':'); dueTime = hm(h, mi); } return sp;
+      })
+      .replace(/(^|\s)(\d+(?:[.,]\d+)?)\s*(h|m|min)\s*(?:\/|per\s+)(?:day|den)(?=\s|$)/iu, (_, sp, n, u) => {
+        spread = true; perDay = Math.round(parseFloat(n.replace(',', '.')) * (u.toLowerCase() === 'h' ? 60 : 1)); return sp;
+      })
+      .replace(/(^|\s)(?:spread|daily)(?=\s|$)/iu, (_, sp) => { spread = true; return sp; })
       .replace(/(^|\s)#([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
         const low = tag.toLowerCase();
         let c = cats().find(x => x.id === low || x.name.toLowerCase() === low);
@@ -472,7 +481,8 @@ function addTasks(text) {
     const curFilter = taskView().filter;
     if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
     S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
-      ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}) });
+      ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}),
+      ...(due ? { due } : {}), ...(dueTime ? { dueTime } : {}), ...(spread ? { spread } : {}), ...(perDay ? { perDay } : {}) });
     n++;
   }
   if (n) touch();
@@ -505,31 +515,63 @@ function windowText(t) {
   if (t.before) return `before ${t.before}`;
   return '';
 }
+/** "due today 14:00", "overdue", "due Fri 5 Dec" */
+function dueText(t) {
+  if (!t.due) return '';
+  const n = U.daysBetween(U.todayKey(), t.due), tm = t.dueTime ? ' ' + t.dueTime : '';
+  if (n < 0) return 'overdue';
+  if (n === 0) return 'due today' + tm;
+  if (n === 1) return 'due tomorrow' + tm;
+  return 'due ' + U.dayLabel(t.due) + tm;
+}
+const dueSoon = t => t.due && U.daysBetween(U.todayKey(), t.due) <= 3;
+/** How much of a task you'd do in one day (spread tasks: the daily share). */
+const dailyMin = t => !t.spread ? t.remaining : t.perDay || (t.due ? Math.ceil(t.remaining / Math.max(1, U.daysBetween(U.todayKey(), t.due) + 1)) : 60);
+const perDayText = t => t.spread ? (t.perDay ? `${U.dur(t.perDay)}/day` : 'spread over days') : '';
+/** Next date for "fri", "tomorrow", "12.12", "2026-12-12". */
+function parseDay(w) {
+  const today = U.todayKey(), x = w.toLowerCase();
+  if (['today', 'dnes'].includes(x)) return today;
+  if (['tomorrow', 'tmrw', 'zitra', 'zítra'].includes(x)) return U.addDays(today, 1);
+  const wd = [['sun', 'ne'], ['mon', 'po'], ['tue', 'út', 'ut'], ['wed', 'st'], ['thu', 'čt', 'ct'], ['fri', 'pá', 'pa'], ['sat', 'so']]
+    .findIndex(n => n.some(p => x.startsWith(p) && (p.length > 2 || x.length <= 3)));
+  if (wd >= 0) { const d = new Date(U.at(today, '12:00')).getDay(); return U.addDays(today, (wd - d + 7) % 7); }
+  let m;
+  if ((m = x.match(/^(\d{4})-(\d{2})-(\d{2})$/))) return x;
+  if ((m = x.match(/^(\d{1,2})\.(\d{1,2})\.?(\d{4})?$/))) {
+    const y = m[3] ? +m[3] : new Date().getFullYear();
+    let k = `${y}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`;
+    if (!m[3] && k < today) k = `${y + 1}-${k.slice(5)}`;
+    return k;
+  }
+  return null;
+}
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
 function renderTasks() {
   cats();
   const today = U.todayKey(), tv = taskView();
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
-  const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
+  const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'due' ? dueSoon(t) : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
   const open = S.tasks.filter(t => !t.done);
   const active = open.filter(t => !isLater(t));
   const shown = active.filter(pass), later = open.filter(t => isLater(t) && pass(t));
   const done = S.tasks.filter(t => t.done);
   const total = active.reduce((a, t) => a + t.remaining, 0);
   const order = new Map(S.tasks.map((t, i) => [t.id, i]));
-  const sortT = list => tv.group === 'list' ? list : [...list].sort((a, b) => priRank(a) - priRank(b) || order.get(a.id) - order.get(b.id));
+  const dueKey = t => t.due ? t.due + (t.dueTime || '99') : '9';
+  const sortT = list => tv.group === 'list' ? list : [...list].sort((a, b) => priRank(a) - priRank(b) || dueKey(a).localeCompare(dueKey(b)) || order.get(a.id) - order.get(b.id));
 
   const row = t => {
     const c = catOf(t), pr = priOf(t);
-    const eff = isFun(t) ? '' : effortOf({ ...t, remaining: t.remaining * MIN });
-    const meta = [U.dur(t.remaining), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
+    const eff = isFun(t) ? '' : effortOf({ ...t, remaining: dailyMin(t) * MIN });
+    const meta = [U.dur(t.remaining), ...(perDayText(t) ? [perDayText(t)] : []), ...(eff === 'hard' ? ['Hard'] : eff === 'light' && t.effort ? ['Light'] : []), ...constraintText(t)];
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
       <button class="chk ${t.done ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
-        <span class="meta">${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
+        <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}">${esc(dueText(t))}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
       ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
   };
   const section = (title, list, color) => list.length ? `<section class="tgroup">
@@ -542,10 +584,10 @@ function renderTasks() {
   else body = `<section class="tgroup"><ul class="tasks">${shown.map(row).join('')}</ul></section>`;
 
   const count = f => active.filter(f).length;
-  const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
+  const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ['due', 'Due soon', count(dueSoon)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
@@ -559,7 +601,16 @@ function renderTasks() {
 }
 
 function durChips(id, cur) {
-  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}<button class="ghost" data-act="dur-other" data-id="${id}">Other</button></div>`;
+  return `<div class="chips">${[10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1200].map(m => `<button class="${m === cur ? 'on' : ''}" data-act="setdur" data-id="${id}" data-m="${m}">${U.dur(m)}</button>`).join('')}<button class="ghost" data-act="dur-other" data-id="${id}">Other</button></div>`;
+}
+/** "15h", "1h30", "1.5h", "90", "90m" -> minutes */
+function parseDur(txt) {
+  const x = String(txt || '').trim().toLowerCase().replace(',', '.');
+  let m;
+  if ((m = x.match(/^(\d+(?:\.\d+)?)\s*h(?:\s*(\d+)\s*m?(?:in)?)?$/))) return Math.round(parseFloat(m[1]) * 60) + (+m[2] || 0);
+  if ((m = x.match(/^(\d+):(\d{2})$/))) return +m[1] * 60 + +m[2];
+  if ((m = x.match(/^(\d+)\s*(?:m|min)?$/))) return +m[1];
+  return 0;
 }
 function setPri(t, v) { delete t.low; t.prio = v === 'high'; if (v === 'low') t.low = true; if (!t.prio) delete t.prio; }
 function setWin(t, a, b) { if (a) t.after = a; else delete t.after; if (b) t.before = b; else delete t.before; }
@@ -584,7 +635,7 @@ function openTaskEdit(t) {
 
     <section><p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back. If you don't choose, long tasks (1h 30m+) count as hard and short ones (15 min or less) as light.")}</p>
     ${isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['light', 'normal', 'hard'].map(v => {
-      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: t.remaining * MIN }) === v;
+      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: dailyMin(t) * MIN }) === v;
       return `<button class="${(t.effort === v || guess) ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${t.effort === v ? '' : v}">${EFF[v]}${guess ? ' (auto)' : ''}</button>`;
     }).join('')}</div>`}</section>
 
@@ -593,6 +644,15 @@ function openTaskEdit(t) {
       <button class="ghost" data-act="tcat-new" data-id="${id}">+ New</button></div></section>
 
     <section><p class="lbl">Time needed${t.remaining !== t.min ? ` <span class="muted">(originally ${U.dur(t.min)})</span>` : ''}</p>${durChips(id, t.remaining)}</section>
+
+    <section><p class="lbl">Deadline ${tip('Never planned after the deadline. The closer it gets, the higher the task moves: due today counts above High.')}</p>
+    <div class="chips">${[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['fri', 'Friday'], ['sun', 'Sunday']].map(([w, l]) => { const k = parseDay(w); return `<button class="${t.due === k ? 'on' : ''}" data-act="tdue" data-id="${id}" data-v="${k}">${l}</button>`; }).join('')}
+      ${t.due ? `<button class="ghost" data-act="tdue" data-id="${id}" data-v="">No deadline</button>` : ''}</div>
+    <div class="times due2"><label>Date<input type="date" id="tdue" data-id="${id}" value="${t.due || ''}"></label><label>Time<input type="time" id="tduetime" data-id="${id}" value="${t.dueTime || ''}"></label></div></section>
+
+    <section><p class="lbl">Several days ${tip('Work on it a bit each day instead of all at once. With a deadline, Auto splits the time evenly until then; without one, 1h a day.')}</p>
+    <div class="chips"><button class="${!t.spread ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="">One go</button>${[['auto', 'Auto'], [30, '30 min/day'], [60, '1h/day'], [120, '2h/day']].map(([v, l]) =>
+      `<button class="${t.spread && String(t.perDay || 'auto') === String(v) ? 'on' : ''}" data-act="tspread" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></section>
 
     <section><p class="lbl">When ${tip('Not before / Done by limit the time of day, e.g. opening hours. Only on: a single day.')}</p>
     <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
@@ -878,11 +938,17 @@ const act = {
     box.style.left = x + 'px'; box.style.top = (below ? r.bottom + 8 : r.top - 8 - box.offsetHeight) + 'px';
   },
   'dur-other'({ id }, el) {
-    el.parentElement.insertAdjacentHTML('afterend', `<div class="addr"><input type="number" inputmode="numeric" placeholder="Minutes" id="cdur"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`);
+    el.parentElement.insertAdjacentHTML('afterend', `<div class="addr"><input type="text" placeholder="e.g. 15h, 1h30 or 50" id="cdur" autocapitalize="off"><button data-act="setdur" data-id="${id}" data-m="custom">Set</button></div>`);
     el.remove(); $('#cdur').focus();
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  tdue({ id, v }) { const t = findTask(id); if (v) t.due = v; else { delete t.due; delete t.dueTime; } touch(); refreshTaskEdit(t); },
+  tspread({ id, v }) {
+    const t = findTask(id);
+    if (!v) { delete t.spread; delete t.perDay; } else { t.spread = true; if (v === 'auto') delete t.perDay; else t.perDay = +v; }
+    touch(); refreshTaskEdit(t);
+  },
   teff({ id, v }) { const t = findTask(id); if (v) t.effort = v; else delete t.effort; touch(); refreshTaskEdit(t); },
   tfilter({ v }) { taskView().filter = v; save(); render(); },
   tgroup({ v }) { taskView().group = v; save(); render(); },
@@ -905,8 +971,8 @@ const act = {
   tdur({ id }) { const t = findTask(id); openSheet(`<h3>${esc(t.title)}</h3><p class="lbl">How long will it take?</p>${durChips(id, t.remaining)}`); },
   setdur({ id, m }) {
     const t = findTask(id);
-    const v = m === 'custom' ? parseInt($('#cdur')?.value) : +m;
-    if (!v || v < 1) return toast('Enter minutes');
+    const v = m === 'custom' ? parseDur($('#cdur')?.value) : +m;
+    if (!v || v < 1) return toast('Enter a time, e.g. 15h or 90');
     t.min = t.remaining = v; touch();
     if (editing()) return refreshTaskEdit(t);
     closeSheet(); render();
@@ -1034,9 +1100,15 @@ document.addEventListener('click', e => {
 });
 function onBind(e) {
   const el = e.target;
-  if (['tafter', 'tbefore', 'tday'].includes(el.id)) {
+  if (['tafter', 'tbefore', 'tday', 'tdue', 'tduetime'].includes(el.id)) {
     if (e.type !== 'change') return;
     const t = findTask(el.dataset.id); if (!t) return;
+    if (el.id === 'tdue' || el.id === 'tduetime') {
+      const k = el.id === 'tdue' ? 'due' : 'dueTime';
+      if (el.value) t[k] = el.value; else delete t[k];
+      if (t.dueTime && !t.due) t.due = U.todayKey();
+      touch(); refreshTaskEdit(t); return;
+    }
     if (el.id === 'tday') { if (el.value) t.onDay = el.value; else delete t.onDay; }
     else setWin(t, el.id === 'tafter' ? el.value : t.after, el.id === 'tbefore' ? el.value : t.before);
     touch(); refreshTaskEdit(t); return;

@@ -226,10 +226,31 @@ export async function buildPlan(key, progress = () => {}) {
   // tasks
   // only after / only before a time of day (e.g. opening hours)
   const taskWindow = t => ({ winStart: t.after ? U.at(key, t.after) : -Infinity, winEnd: t.before ? U.at(key, t.before) : Infinity });
+  // deadlines: never after it; the closer it is, the more urgent
+  const dueAt = t => t.due ? U.at(t.due, t.dueTime || st.dayEnd) : Infinity;
+  const urgency = t => {
+    if (!t.due) return -Infinity;
+    const n = U.daysBetween(key, t.due);
+    return n <= 0 ? 1.5 : n === 1 ? 1 : n <= 3 ? 0.75 : -Infinity;
+  };
+  // spread over several days: today's share
+  const share = t => {
+    const left = t.remaining - (reserved[t.id] || 0);
+    if (!t.spread) return left;
+    const days = t.due ? Math.max(1, U.daysBetween(key, t.due) + 1) : 0;
+    const per = t.perDay || (days ? Math.ceil(left / days / 5) * 5 : 60);
+    return Math.min(left, Math.max(per, days ? Math.ceil(left / days / 5) * 5 : 0));
+  };
   const tasks = S.tasks
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 5)
-    .map((t, i) => ({ id: t.id, title: t.title, remaining: Math.max(5, t.remaining - (reserved[t.id] || 0)) * MIN, prio: t.prio ? 1 : t.low ? -1 : 0, order: i, first: !!t.first, splittable: st.split && t.remaining >= 45, where: t.where?.key || 'any', needs: t.needs || [], ...taskWindow(t),
-      effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) }));
+    .map((t, i) => {
+      const w = taskWindow(t);
+      if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
+      return { id: t.id, title: t.title, remaining: Math.max(5, share(t)) * MIN, prio: Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t)), order: i, first: !!t.first,
+        splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
+        dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
+        effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) };
+    });
   // work/fun balance: if your list doesn't have enough fun for today, keep some evening time for yourself
   const funTarget = (+st.funMin || 0) * MIN;
   const funListed = tasks.filter(t => t.fun).reduce((a, t) => a + t.remaining, 0);
@@ -266,6 +287,12 @@ export async function buildPlan(key, progress = () => {}) {
     if (t?.needs?.length) why.push(`needs ${t.needs.map(thingName).join(' and ')}`);
     if (t?.after || t?.before) why.push(t.after && t.before ? `only ${t.after}–${t.before}` : t.after ? `only after ${t.after}` : `only before ${t.before}`);
     u.reason = `${why.join(', ') || 'no time'}: no free time when that's possible today`;
+  }
+  for (const u of res.unplaced) {
+    const t = S.tasks.find(x => x.id === u.id);
+    if (!t?.due || t.due > key) continue;
+    u.reason = t.due < key ? `overdue since ${U.dayLabel(t.due)}` : `due ${t.dueTime || 'today'}: not enough free time before then`;
+    u.urgent = true;
   }
   // A task at a place you won't be at anyway: side trip there, do it, then back to the event you're at
   // if it's still on, otherwise straight on to the next trip's destination (replacing that trip).
