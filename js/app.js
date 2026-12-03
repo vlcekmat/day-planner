@@ -321,13 +321,17 @@ function render() {
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view === 'settings' || (view === 'today' && weekView);
   main.classList.toggle('pager', view === 'today' && !weekView);
+  // a floating, secondary "Today" button opposite the +, only when you're looking at another day
+  let tb = $('#todaybtn');
+  if (!tb) { tb = document.createElement('button'); tb.id = 'todaybtn'; tb.dataset.act = 'goto-today'; tb.innerHTML = '<span>‹</span>Today'; document.body.appendChild(tb); }
+  tb.classList.toggle('show', view === 'today' && !weekView && curDay !== U.todayKey());
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
   animateScreen();
 }
 
 /** Gentle motion when you move to another screen; plain redraws of the same screen stay still. */
 const TAB_ORDER = ['today', 'habits', 'tasks', 'items', 'settings'];
-let lastScreen = null;
+let lastScreen = null, pagedIn = false;
 function animateScreen() {
   const sc = { view, day: view === 'today' ? curDay : '', week: view === 'today' && weekView, page: view === 'settings' ? setPage || '' : '' };
   const prev = lastScreen; lastScreen = sc;
@@ -337,9 +341,11 @@ function animateScreen() {
   else if (prev.week !== sc.week) dir = 0;
   else if (prev.day !== sc.day) dir = sc.day > prev.day ? 1 : -1;
   else if (prev.page !== sc.page) dir = sc.page ? 1 : -1;
-  main.classList.remove('in-l', 'in-r', 'in-up');
+  main.classList.remove('in-l', 'in-r', 'in-up', 'far');
   void main.offsetWidth; // restart the animation
   main.classList.add(dir > 0 ? 'in-r' : dir < 0 ? 'in-l' : 'in-up');
+  if (pagedIn) { main.classList.add('far'); pagedIn = false; } // after a swipe the new day keeps the motion going
+  clearTimeout(animateScreen.t); animateScreen.t = setTimeout(() => main.classList.remove('in-l', 'in-r', 'in-up', 'far'), 450);
 }
 
 let weekView = false;
@@ -391,7 +397,7 @@ function renderToday() {
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
-  </header>${isToday ? '' : `<button class="totoday" data-act="goto-today">‹ Back to today</button>`}`;
+  </header>`;
 
   if (!st.onboarded) h += welcomeCard();
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
@@ -2246,14 +2252,17 @@ const pagerEnd = () => {
   dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
   const w = innerWidth, fast = Math.abs(g.dx) > 40 && Math.abs(g.dx) / (Date.now() - g.t0) > 0.45;
   const dir = g.dx < 0 ? 1 : -1, ok = (Math.abs(g.dx) > w * 0.28 || fast) && !(dir < 0 && curDay <= U.todayKey());
-  main.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1), opacity .2s';
-  if (!ok) { main.style.transform = ''; main.style.opacity = ''; setTimeout(() => { main.style.transition = ''; }, 220); return; }
-  main.style.transform = `translateX(${-dir * w * 0.6}px)`; main.style.opacity = '0';
+  if (!ok) { // spring back
+    main.style.transition = 'transform .38s cubic-bezier(.22,1,.36,1), opacity .3s ease';
+    main.style.transform = ''; main.style.opacity = ''; setTimeout(() => { main.style.transition = ''; }, 400); return;
+  }
+  main.style.transition = 'transform .16s cubic-bezier(.4,0,1,1), opacity .16s linear';
+  main.style.transform = `translateX(${-dir * w * 0.45}px)`; main.style.opacity = '0';
   setTimeout(() => {
     main.style.transition = 'none'; main.style.transform = ''; main.style.opacity = '';
-    act.day({ n: dir });
+    pagedIn = true; act.day({ n: dir });
     requestAnimationFrame(() => { main.style.transition = ''; });
-  }, 170);
+  }, 150);
 };
 addEventListener('pointerup', pagerEnd);
 addEventListener('pointercancel', () => { if (pager?.on) pagerEnd(); else pager = null; });

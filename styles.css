@@ -536,20 +536,22 @@ main { padding-bottom: calc(96px + var(--safe-b, 0px)); }
 .whenplanned.on { color: var(--accent); font-weight: 600; }
 .top .iconbtn { margin-left: auto; }
 /* screen transitions */
-@keyframes in-r { from { opacity: 0; transform: translateX(28px); } }
-@keyframes in-l { from { opacity: 0; transform: translateX(-28px); } }
-@keyframes in-up { from { opacity: 0; transform: translateY(10px); } }
-main.in-r { animation: in-r .26s cubic-bezier(.2,.8,.2,1); }
-main.in-l { animation: in-l .26s cubic-bezier(.2,.8,.2,1); }
-main.in-up { animation: in-up .24s cubic-bezier(.2,.8,.2,1); }
+/* slide and fade run on separate curves: the fade finishes early, the slide settles slowly */
+@keyframes in-r { from { transform: translate3d(var(--in, 36px), 0, 0); } }
+@keyframes in-l { from { transform: translate3d(calc(-1 * var(--in, 36px)), 0, 0); } }
+@keyframes in-up { from { transform: translate3d(0, 12px, 0); } }
+@keyframes fade { from { opacity: 0; } }
+main.in-r, .wzstep.in-r { animation: in-r .42s cubic-bezier(.22,1,.36,1), fade .22s ease-out; }
+main.in-l, .wzstep.in-l { animation: in-l .42s cubic-bezier(.22,1,.36,1), fade .22s ease-out; }
+main.in-up { animation: in-up .38s cubic-bezier(.22,1,.36,1), fade .22s ease-out; }
+main.far { --in: 34vw; }
+main.in-r, main.in-l, main.in-up, main.pager { will-change: transform, opacity; backface-visibility: hidden; }
 /* sheets: softer spring, dimmer backdrop fades with it */
-#sheet .panel { transition: transform .32s cubic-bezier(.22,1,.36,1); }
-#sheet .backdrop { transition: opacity .28s ease; }
+#sheet .panel { transition: transform .42s cubic-bezier(.22,1,.36,1); will-change: transform; }
+#sheet .backdrop { transition: opacity .35s ease; }
 /* things inside a sheet or a fold appear instead of popping */
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } }
-details[open] > :not(summary) { animation: fade-in .2s ease; }
-.wzstep.in-r { animation: in-r .24s cubic-bezier(.2,.8,.2,1); }
-.wzstep.in-l { animation: in-l .24s cubic-bezier(.2,.8,.2,1); }
+details[open] > :not(summary) { animation: fade-in .3s cubic-bezier(.22,1,.36,1); }
 button, .chips button, .seg button, #tabs button { transition: background-color .15s, color .15s, border-color .15s, transform .1s; }
 button:active { transform: scale(.97); }
 #tabs button span { transition: transform .2s cubic-bezier(.2,.8,.2,1); }
@@ -566,3 +568,12 @@ button:active { transform: scale(.97); }
 .row.cur .card { box-shadow: none; }
 /* the plan pages sideways with your finger; up and down still scroll */
 main.pager { touch-action: pan-y; }
+
+/* "Today": floating like the +, but quiet - it is not the main action */
+#todaybtn { position: fixed; left: 18px; bottom: calc(90px + var(--safe-b)); z-index: 9; display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 18px 0 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  color: var(--accent); font-size: 16px; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / .18);
+  opacity: 0; transform: translate3d(0, 16px, 0) scale(.92); pointer-events: none; transition: opacity .25s ease, transform .4s cubic-bezier(.22,1,.36,1); }
+#todaybtn span { font-size: 22px; line-height: 1; margin-top: -2px; }
+#todaybtn.show { opacity: 1; transform: none; pointer-events: auto; }
+#sheet.open ~ #todaybtn { opacity: 0; pointer-events: none; }
