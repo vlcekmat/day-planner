@@ -415,3 +415,8 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .dragbadge small { white-space: nowrap; }
 .dragbadge small { opacity: .85; font-size: 12px; }
 .timeline .row { -webkit-touch-callout: none; }
+/* clear button on date/time fields */
+.inclr { position: relative; display: block; }
+.inclr input { padding-right: 34px !important; }
+.inclr .clr { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); margin-top: 1px; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--line); color: var(--text); font-size: 17px; line-height: 28px; display: grid; place-items: center; }
+.inclr .clr[hidden] { display: none; }

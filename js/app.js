@@ -33,7 +33,7 @@ function openSheet(html) {
 function tidyLabels(root = document) {
   for (const l of root.querySelectorAll('.two > label, .times > label')) {
     if (l.querySelector(':scope > .lt')) continue;
-    const head = [...l.childNodes].filter(n => !(n.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName)));
+    const head = [...l.childNodes].filter(n => !(n.nodeType === 1 && (/^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName) || n.classList.contains('inclr'))));
     if (!head.length) continue;
     const span = document.createElement('span'); span.className = 'lt';
     l.insertBefore(span, l.firstChild); head.forEach(n => span.appendChild(n));
@@ -55,7 +55,25 @@ document.addEventListener('input', e => {
   if (n?.tagName === 'BUTTON' && !n.classList.contains('tip')) n.disabled = !e.target.value.trim();
   for (const b of document.querySelectorAll('button[data-needs]')) { const i = needsFor(b); if (i === e.target) b.disabled = !i.value.trim(); }
 });
-new MutationObserver(() => { tidyLabels(); syncNeeds(); }).observe(document.body, { childList: true, subtree: true });
+/** Date and time fields in the editors get a clear button: iOS pickers can't be emptied once set. */
+function addClears(root = document) {
+  for (const inp of root.querySelectorAll('.tedit input[type=time], .tedit input[type=date]')) {
+    if (inp.nextElementSibling?.classList.contains('clr')) continue;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'clr'; b.setAttribute('aria-label', 'Clear'); b.textContent = '×';
+    b.hidden = !inp.value;
+    b.addEventListener('click', ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      inp.value = ''; b.hidden = true;
+      inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    inp.addEventListener('input', () => { b.hidden = !inp.value; });
+    inp.addEventListener('change', () => { b.hidden = !inp.value; });
+    const wrap = document.createElement('span'); wrap.className = 'inclr';
+    inp.parentNode.insertBefore(wrap, inp); wrap.append(inp, b);
+  }
+}
+new MutationObserver(() => { tidyLabels(); syncNeeds(); addClears(); }).observe(document.body, { childList: true, subtree: true });
 const keepScroll = fn => { const y = scrollY; fn(); scrollTo(0, y); };
 function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
 const findTask = id => S.tasks.find(t => t.id === id);
@@ -1042,7 +1060,7 @@ function openTaskEdit(t) {
     <div class="chips">${[['', 'Auto'], ['no', 'In one go'], ['5', 'At least 5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min']].map(([v, l]) => `<button class="${String(t.split ?? '') === v ? 'on' : ''}" data-act="tsplit" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div></section>`}
 
     <section><p class="lbl">Category</p>
-    <div class="chips">${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
+    <div class="chips"><button class="${!t.cat ? 'on' : ''}" data-act="tcat" data-id="${id}" data-v="">None</button>${cats().map(c => `<button class="${t.cat === c.id ? 'on' : ''}" style="--c:${c.color}" data-act="tcat" data-id="${id}" data-v="${c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('')}
       <button class="ghost" data-act="tcat-new" data-id="${id}">+ New</button></div></section>
 
     ${hab ? `<section><p class="lbl">Habit ${tip('Comes back every day, or on the days set under Rules. Ticking it off counts for that day only.')}</p>
@@ -1549,7 +1567,7 @@ const act = {
   tgroup({ v }) { taskView().group = v; save(); render(); },
   tpri({ id, v }) { const t = findTask(id); setPri(t, v); touch(); editing() ? refreshTaskEdit(t) : render(); },
   'tpri-cycle'({ id }) { const t = findTask(id); setPri(t, { normal: 'high', high: 'low', low: 'normal' }[priOf(t)]); touch(); render(); },
-  tcat({ id, v }) { const t = findTask(id); t.cat = t.cat === v ? undefined : v; if (!t.cat) delete t.cat; touch(); refreshTaskEdit(t); },
+  tcat({ id, v }) { const t = findTask(id); t.cat = !v || t.cat === v ? undefined : v; if (!t.cat) delete t.cat; touch(); refreshTaskEdit(t); },
   'tcat-new'({ id }) {
     const panel = $('#sheet .tedit section .chips'); if ($('#newcat')) return;
     panel.insertAdjacentHTML('afterend', `<div class="addr"><input type="text" id="newcat" placeholder="Category name"><button data-act="tcat-add" data-id="${id}">Add</button></div>`);
