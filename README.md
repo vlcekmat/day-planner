@@ -24,3 +24,8 @@ Everything is stored locally on the phone (localStorage). No server, no account.
 - `relay/worker.js` – Cloudflare Worker that forwards only iCloud public calendar feeds
 - `js/vendor/ical.min.js` – [ical.js](https://github.com/kewisch/ical.js) (MPL-2.0)
 - `js/app.js` – UI
+
+## Releasing
+Bump the version in `js/version.js`, `version.json` and the `CACHE` name in `sw.js`, then push and tag
+(`git tag vX.Y.Z && git push --tags`). Open apps notice the new `version.json` and offer an update;
+Settings → App → "Reload latest version" forces it.

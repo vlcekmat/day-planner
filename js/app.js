@@ -5,6 +5,7 @@ import { parseEvents, importEvents } from './calendar.js';
 import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref, placeFor as placeOf, locText as locOf } from './plan.js';
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
+import { VERSION } from './version.js';
 
 const { MIN, esc } = U;
 const $ = s => document.querySelector(s);
@@ -204,7 +205,11 @@ function blockRow(b, now) {
   const len = (b.end - b.start) / MIN;
   const hgt = Math.round(Math.min(170, Math.max(54, len * 1.15)));
   let icon = '', sub = '';
-  if (b.type === 'event') {
+  if (b.type === 'event' && b.move) {
+    sub = 'Change of location · planner only' + (b.how && !b.skip ? `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>` : '');
+    return `<div class="row event move${past ? ' past' : ''}${b.skip ? ' skipped' : ''}" data-act="open" data-id="${b.id}">
+      <div class="tm"><b>${U.fmt(b.start)}</b></div><div class="card"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div></div>`;
+  } else if (b.type === 'event') {
     icon = '';
     sub = b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '';
     if (b.how && !b.skip) sub += `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>`;
@@ -353,7 +358,7 @@ function setLegPref(leg, patch) {
 /** Places you can pin a task to: home + places from your events and answers. */
 function knownPlaces() {
   const out = new Map();
-  const add = (address, label) => { const k = 'a:' + U.norm(address); if (address && !out.has(k)) out.set(k, { key: k, label: label || address.split(',')[0].trim() }); };
+  const add = (address, label) => { const k = 'a:' + U.norm(address); if (address && !out.has(k)) out.set(k, { key: k, address, label: label || address.split(',')[0].trim() }); };
   for (const p of Object.values(S.places)) if (p.type === 'addr') add(p.address, p.label && p.label !== p.address ? p.label : null);
   const evs = Object.values(S.days).flatMap(d => d.events).sort((a, b) => b.start - a.start);
   for (const e of evs) { const p = placeOf(e); if (p.type === 'addr') add(p.address); }
@@ -513,7 +518,13 @@ function renderSettings() {
     <p class="muted small">Saved on this phone automatically. Export a backup now and then.</p>
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
     <button class="danger" data-act="reset">${resetArmed ? 'Tap again to erase everything' : 'Erase all data'}</button>
+  </section>
+
+  <section><h4>App</h4>
+    <p class="small">Version <b>${VERSION}</b> · <span id="latest" class="muted">checking for updates…</span></p>
+    <button data-act="update">Reload latest version</button>
   </section>`;
+  latestVersion().then(v => { const el = $('#latest'); if (el) el.textContent = !v ? 'offline, can\'t check' : v === VERSION ? 'up to date' : `version ${v} is available`; });
   $('#importfile').addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try { replaceAll(JSON.parse(await f.text())); toast('Backup restored'); render(); } catch { toast('That file is not a valid backup'); }
@@ -655,6 +666,32 @@ const act = {
   'clear-done'() { S.tasks = S.tasks.filter(t => !t.done); save(); render(); },
   // events / import
   'add-event'() { openAddEvent(); },
+  move() {
+    const t = new Date(U.ceil5(Date.now() + 30 * MIN));
+    const places = [{ key: 'home', label: 'Home' }, ...knownPlaces()];
+    openSheet(`<h3>Change location · ${U.dayLabel(curDay)}</h3>
+      <p class="muted small">Tell the planner where you'll be from a certain time. It plans the trip there and fits tasks to that place. Nothing is added to your calendar.</p>
+      <label>From<input type="time" id="mvt" value="${U.pad(t.getHours())}:${U.pad(t.getMinutes())}"></label>
+      <p class="lbl">Where?</p>
+      <div class="chips">${places.map(p => `<button data-act="move-save" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
+      <div class="addr"><input type="text" id="mva" placeholder="Other address"><button data-act="move-save" data-k="new">Save</button></div>`);
+  },
+  'move-save'({ k, l, a }) {
+    const start = U.at(curDay, $('#mvt').value || '12:00');
+    let place;
+    if (k === 'home') { if (!S.settings.home) return toast('Set your home address in Settings first'); place = { type: 'home' }; l = 'Home'; }
+    else if (k === 'new') { a = $('#mva').value.trim(); if (!a) return toast('Type an address'); l = a.split(',')[0]; place = { type: 'addr', address: a, label: l }; }
+    else place = { type: 'addr', address: a, label: l };
+    getDay(curDay).events.push({ id: 'm' + U.uid(), title: 'At ' + l, start, end: start, location: '', place: { ...place, saved: true }, kind: 'move', source: 'manual' });
+    closeSheet(); save(); view = 'today'; replan({ ask: false });
+  },
+  async update() {
+    toast('Updating…');
+    saveNow();
+    try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.update().catch(() => {}); } catch { /* ignore */ }
+    try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch { /* ignore */ }
+    location.reload();
+  },
   'ev-save'() {
     const title = $('#evt').value.trim() || 'Event';
     const start = U.at(curDay, $('#evs').value), end = Math.max(U.at(curDay, $('#eve').value), start + 5 * MIN);
@@ -671,7 +708,8 @@ const act = {
     openSheet(`<h3>Quick add</h3>
       <textarea id="qtask" rows="2" placeholder="Task… e.g. “Call mum 15m” — or paste a list"></textarea>
       <button class="primary" data-act="addtask">Add task & replan</button>
-      <button data-act="add-event">Add an event instead</button>`);
+      <button data-act="add-event">Add an event instead</button>
+      <button data-act="move">Change location (planner only)</button>`);
     setTimeout(() => $('#qtask')?.focus(), 300);
   },
   copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
@@ -775,6 +813,11 @@ setInterval(() => {
     const y = scrollY; renderToday(); scrollTo(0, y);
   }
 }, 60000);
+
+async function latestVersion() {
+  try { return (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch { return null; }
+}
+latestVersion().then(v => { if (v && v !== VERSION) toast(`Version ${v} is available`, { label: 'Update', fn: () => act.update() }); });
 
 // ───────────────────────── start ─────────────────────────
 navigator.storage?.persist?.();

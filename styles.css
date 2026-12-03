@@ -208,3 +208,5 @@ pre.code { background: var(--bg); padding: 10px; border-radius: 8px; font-size: 
 .unpl small { display: block; font-size: 12px; }
 .thing { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; margin: 6px 0; }
 .thing .tog { margin: 0; font-size: 13px; gap: 6px; }
+.row.move .card { background: transparent; border: 1.5px dashed var(--event); border-left-width: 5px; padding: 6px 12px; }
+.row.move .t { font-size: 15px; }

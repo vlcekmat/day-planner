@@ -53,7 +53,7 @@ export async function buildPlan(key, progress = () => {}) {
   // time conflicts
   for (let i = 0; i < active.length; i++) for (let j = i + 1; j < active.length; j++) {
     const a = active[i], b = active[j];
-    if (b.start >= a.end || a.end <= planStart) continue;
+    if (a.kind === 'move' || b.kind === 'move' || b.start >= a.end || a.end <= planStart) continue;
     if (!d.okPairs.includes(a.id + '|' + b.id)) questions.push({ kind: 'overlap', a: a.id, b: b.id });
   }
 
@@ -73,6 +73,9 @@ export async function buildPlan(key, progress = () => {}) {
     if (h && km(h, origin) > 0.4) originPlace = 'gps';
   }
 
+  // events still ahead; "change location" entries in the past still tell us where you are (unless GPS knows better)
+  const upcoming = active.filter(e => e.end > planStart || (e.kind === 'move' && origin?.key !== 'gps'));
+
   // travel legs between events
   const legs = [], effEnd = {};
   let loc = origin, prevEnd = planStart, prevEv = null, carAt = 'me', carLeftKey = null;
@@ -83,7 +86,7 @@ export async function buildPlan(key, progress = () => {}) {
     carAt = next;
   };
   const after = ev => { prevEnd = Math.max(prevEnd, ev.end); prevEv = ev; };
-  for (const ev of active.filter(e => e.end > planStart)) {
+  for (const ev of upcoming) {
     const p = placeFor(ev);
     if (p.type === 'unknown') { questions.push({ kind: 'where', ev: ev.id }); after(ev); continue; }
     const dest = toRoute(p);
@@ -93,7 +96,7 @@ export async function buildPlan(key, progress = () => {}) {
     progress(`Travel to ${ev.title}…`);
     if (carAt === 'left' && loc.key === carLeftKey) carAt = 'me';
     const pref = legPref(d.legModes[ev.id]);
-    const r = await legOptions(loc, dest, { arriveBy: ev.start - st.buffer * MIN }, pref, carAt);
+    const r = await legOptions(loc, dest, { arriveBy: ev.start - (ev.kind === 'move' ? 0 : st.buffer) * MIN }, pref, carAt);
     if (r.apiError) warnings.push(`Google Maps: ${r.apiError} — using rough estimates.`);
     if (r.geoError === 'destination') { questions.push({ kind: 'unclear', ev: ev.id }); after(ev); continue; }
     if (r.geoError) { warnings.push(`Couldn't find “${loc.label}” on the map.`); loc = dest; after(ev); continue; }
@@ -110,7 +113,7 @@ export async function buildPlan(key, progress = () => {}) {
     }
     if (ch.arrive - ch.leave < 3 * MIN && ch.mode !== 'pr') { loc = dest; after(ev); continue; }
     const blk = {
-      type: 'travel', id: 'tr-' + ev.id, leg: ev.id, title: `To ${ev.title}`, start: ch.leave, end: ch.arrive,
+      type: 'travel', id: 'tr-' + ev.id, leg: ev.id, title: ev.kind === 'move' ? 'To ' + ev.title.replace(/^At /, '') : `To ${ev.title}`, start: ch.leave, end: ch.arrive,
       mode: ch.mode, summary: ch.summary, steps: ch.steps, est: ch.est, via: ch.via || null, pref,
       from: loc, to: dest, options: r.options.map(o => ({ mode: o.mode, via: o.via || null, leave: o.leave, arrive: o.arrive, summary: o.summary, steps: o.steps, est: o.est })),
     };
@@ -151,7 +154,7 @@ export async function buildPlan(key, progress = () => {}) {
   // where will I be over the day? (for tasks that need a place or a thing)
   const pk = r => (home && r.key === home.key ? 'home' : r.key);
   const pts = [{ t: planStart, place: originPlace }];
-  for (const ev of active.filter(e => e.end > planStart)) {
+  for (const ev of upcoming) {
     const p = placeFor(ev);
     if (p.type === 'unknown') { pts.push({ t: Math.max(ev.start, planStart), place: '?' }); continue; }
     const dest = toRoute(p);
@@ -168,7 +171,7 @@ export async function buildPlan(key, progress = () => {}) {
 
   const evBlocks = timed.map(e => ({
     type: 'event', id: 'ev-' + e.id, ev: e.id, title: e.title, start: e.start, end: effEnd[e.id] ?? e.end,
-    location: locText(e), place: placeFor(e).type, skip: !!e.skip,
+    location: locText(e), place: placeFor(e).type, skip: !!e.skip, move: e.kind === 'move',
     how: hows[e.id] ? { leg: hows[e.id].id, leave: hows[e.id].start, mode: hows[e.id].mode, summary: hows[e.id].summary, steps: hows[e.id].steps, warn: hows[e.id].warn } : null,
   }));
 
@@ -192,7 +195,7 @@ export async function buildPlan(key, progress = () => {}) {
   const things = st.things || [];
   d.carry ||= {};
   const carried = new Set(things.filter(th => d.carry[th.id] ?? th.usually).map(th => th.id));
-  const busyAll = [...evBlocks.filter(b => !b.skip), ...legs];
+  const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs];
   const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
     .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
   if (awayFree >= 30 * MIN) for (const th of things) {
