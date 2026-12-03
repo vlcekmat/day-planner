@@ -446,6 +446,8 @@ function renderToday() {
     while (unb.length && unb[0].at <= b.start && !stack.length) h += unbMark(unb.shift());
     const host = stack.length < 2 && isHost(b, i);
     h += blockRow(b, now, host);
+    // happening right now: the block itself shows it, so no separate now line (except inside a long event)
+    if (!nowPlaced && !host && !b.skip && !b.done && now >= b.start && now < b.end && b.type !== 'break') nowPlaced = true;
     if (host) { stack.push(b); h += `<div class="inside" style="--c:${railColor(b)}">`; }
     if (!b.skip) cursor = Math.max(cursor ?? b.end, b.end);
   });
@@ -506,7 +508,7 @@ function blockRow(b, now, host = false) {
   const fixed = (b.type === 'task' || b.type === 'meal') ? isFixed(b) : !!(fe2?.movedFrom || fe2?.edit?.start != null);
   return `<div class="row ${b.type}${fixed ? ' fixed' : ''}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}"${tint} data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
     <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
-    <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div>${chk}</div>`;
+    <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${cur && !b.done && !b.skip ? `<b class="nowtag">Now · ${U.dur(Math.max(1, Math.ceil((b.end - now) / MIN)))} left</b>` : ''}${sub}</div>${cur && !b.done && !b.skip ? `<i class="nowbar" style="--p:${Math.round((now - b.start) / (b.end - b.start) * 100)}%"></i>` : ''}</div>${chk}</div>`;
 }
 
 function savedPlaces() {

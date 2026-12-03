@@ -558,3 +558,9 @@ button:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* the block happening right now: a quiet tag and how far into it you are */
+.row .card { position: relative; overflow: hidden; }
+.nowtag { color: var(--bad); font-weight: 700; margin-right: 8px; }
+.nowbar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.nowbar::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: var(--p); background: var(--bad); border-radius: 0 2px 2px 0; }
+.row.cur .card { box-shadow: none; }
