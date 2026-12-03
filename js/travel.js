@@ -78,6 +78,25 @@ async function google(mode, from, to, { arriveBy, departAt, vehicles }) {
   return { mode, leave, arrive, steps, partial };
 }
 
+// ---- the iPhone app: Apple Maps search and travel times (set by the app; the web app never sets it) ----
+let native = null; // { geocode(text, near) -> {lat,lng} | null, route(mode, from, to, opt) -> {seconds, leave, arrive} | {error} }
+export const useNativeMaps = n => { native = n; };
+
+async function apple(mode, from, to, { arriveBy, departAt }) {
+  const [a, b] = await Promise.all([geocode(from), geocode(to)]);
+  if (!a) return { error: 'geocode', side: 'origin' };
+  if (!b) return { error: 'geocode', side: 'destination' };
+  const soon = Date.now() + MIN;
+  const r = await native.route(mode, a, b, arriveBy != null ? { arriveBy: Math.max(arriveBy, soon) } : { departAt: Math.max(departAt ?? soon, soon) });
+  if (r.error) return { error: r.error === 'geocode' ? 'geocode' : 'noroute' };
+  const total = Math.round(r.seconds / 60) * MIN || MIN;
+  const leave = departAt != null ? Math.max(departAt, Date.now()) : arriveBy - total;
+  // Apple gives a public transport time but not the lines; short trips may simply be walks
+  const m = mode === 'transit' && km(a, b) < 1.2 ? 'walk' : mode;
+  const label = m === 'car' ? `Drive ${dur(mins(total))}` : m === 'transit' ? `Public transport ${dur(mins(total))}` : `${MODE_LABEL[m]} ${dur(mins(total))}`;
+  return { mode, leave, arrive: leave + total, steps: [{ type: m, min: mins(total), line: m === 'transit' ? label : undefined, text: label }] };
+}
+
 // ---- fallback: straight-line estimate via OpenStreetMap geocoding (no key needed) ----
 let geoQueue = Promise.resolve();
 const geoFailed = new Map(), geoPending = new Map(); // lookups that failed recently (not saved) / in progress
@@ -87,6 +106,12 @@ export async function geocode(p) {
   if (k in S.geo) return S.geo[k] || null;
   if (Date.now() - (geoFailed.get(k) || 0) < 10 * 60e3) return null; // don't ask again for a while
   if (geoPending.has(k)) return geoPending.get(k);
+  if (native) { // Apple Maps search: no shared rate limit to respect
+    const near = S.geo[String(S.settings.home).toLowerCase().trim()] || null; // prefer places near home ("Café X" nearby)
+    const job = native.geocode(p.address, near).then(r => { S.geo[k] = r ? { lat: r.lat, lng: r.lng } : 0; save(); return S.geo[k] || null; },
+      e => { geoFailed.set(k, Date.now()); throw e; }).finally(() => geoPending.delete(k));
+    geoPending.set(k, job); return job;
+  }
   const job = geoQueue.then(async () => {
     try {
       // bias results towards home so "Café X" finds the one nearby
@@ -132,9 +157,9 @@ async function estimate(mode, from, to, { arriveBy, departAt }) {
 
 async function cached(fn, mode, from, to, opt) {
   const t = opt.arriveBy != null ? 'a' + Math.round(opt.arriveBy / (10 * MIN)) : 'd' + Math.round(opt.departAt / (10 * MIN));
-  const k = [fn === google ? 'g' : 'e', mode, pkey(from), pkey(to), t, (opt.vehicles || []).join('+')].join('|');
+  const k = [fn === google ? 'g' : fn === apple ? 'm' : 'e', mode, pkey(from), pkey(to), t, (opt.vehicles || []).join('+')].join('|');
   const c = S.routeCache[k];
-  if (c && Date.now() - c.ts < (fn === google ? 20 : 600) * MIN) return c.r;
+  if (c && Date.now() - c.ts < (fn === estimate ? 600 : 20) * MIN) return c.r;
   const r = await fn(mode, from, to, opt);
   if (!r.error || r.error === 'geocode') { S.routeCache[k] = { ts: Date.now(), r }; save(); }
   return r;
@@ -150,6 +175,8 @@ export async function legOptions(from, to, opt, pref = {}, carAt = 'me') {
   const run = async (mode, a, b, o) => {
     if (S.settings.apiKey) {
       try { return await cached(google, mode, a, b, o); } catch (e) { out.apiError = e.message; }
+    } else if (native) {
+      try { const r = await cached(apple, mode, a, b, o); if (r.error !== 'noroute') return r; } catch { /* fall back to the estimate */ }
     }
     try { return await cached(estimate, mode, a, b, o); } catch { return { error: 'fail' }; }
   };
