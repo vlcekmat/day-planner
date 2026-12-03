@@ -169,7 +169,7 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     let from = t.winStart ?? -Infinity;
     if (t.follows?.length) {
       // right after the first of those tasks that got planned
-      const ends = t.follows.map(id => blocks.filter(b => b.taskId === id && b.type === 'task')).filter(x => x.length).map(x => Math.max(...x.map(b => b.end)));
+      const ends = t.follows.map(id => blocks.filter(b => String(b.taskId).split('#')[0] === id && b.type === 'task')).filter(x => x.length).map(x => Math.max(...x.map(b => b.end)));
       if (!ends.length) continue; // none of those tasks today: skip quietly
       // the first one with room soon after it (else try after the next one)
       const fits = e => splitByZones(gaps('task', t.id), zones).some(g => canDoAt(t, g.place, carried, thingAt)

@@ -132,8 +132,9 @@ function markDone(b, on = true) {
     else { delete d.meals[b.meal]; b.done = false; delete b.doneAt; }
   } else if (b.type === 'task' && findTask(b.taskId)?.habit) {
     d.habits ||= {};
-    if (on) { d.habits[b.taskId] = true; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
-    else { delete d.habits[b.taskId]; b.done = false; delete b.doneAt; }
+    const k = habitKey(findTask(b.taskId), b.occ);
+    if (on) { d.habits[k] = true; b.done = true; if (now > b.start && now < b.end) b.doneAt = now; }
+    else { delete d.habits[k]; b.done = false; delete b.doneAt; }
   } else if (b.type === 'task') {
     const t = findTask(b.taskId);
     if (on) {
@@ -510,18 +511,23 @@ const thingName = id => (S.settings.things || []).find(t => t.id === id)?.name |
 const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" aria-label="Help">?</button>`;
 
 const HABIT_WHEN = [['', 'Any time'], ['wake', 'After waking up'], ['bed', 'Before bed'], ['home', 'Arriving home'], ['after', 'After a task']];
-function habitText(t) {
+const habitWhens = t => { const w = t.habit?.when; return Array.isArray(w) ? w : w ? [w] : []; };
+/** Key for "done today": one per moment when a habit happens several times a day. */
+const habitKey = (t, occ) => habitWhens(t).length > 1 && occ != null ? t.id + '#' + occ : t.id;
+function habitText(t, occ) {
   const h = t.habit; if (!h) return '';
-  if (h.when === 'after') {
+  const ws = occ != null ? [occ] : habitWhens(t);
+  const name = w => {
+    if (w !== 'after') return HABIT_WHEN.find(([v]) => v === w)?.[1].toLowerCase() || '';
     const a = h.after || '';
-    const n = a.startsWith('cat:') ? (cats().find(c => c.id === a.slice(4))?.name || '?') + ' tasks' : findTask(a)?.title || 'a task';
-    return 'daily · after ' + n;
-  }
-  return 'daily' + (h.when ? ' · ' + HABIT_WHEN.find(([v]) => v === h.when)[1].toLowerCase() : '');
+    return 'after ' + (a.startsWith('cat:') ? (cats().find(c => c.id === a.slice(4))?.name || '?') + ' tasks' : findTask(a)?.title || 'a task');
+  };
+  const parts = ws.filter(Boolean).map(name);
+  return (habitWhens(t).length > 1 ? `${habitWhens(t).length}× daily` : 'daily') + (parts.length ? ' · ' + parts.join(', ') : '');
 }
 function constraintText(t) {
   const parts = [];
-  if (t.habit) parts.push(habitText(t));
+  if (t.habit) parts.push(habitText(t, t._occ));
   parts.push(...prefText(t));
   if (daysText(t)) parts.push(daysText(t));
   if (t.evRel) parts.push(`${t.evRel.when} ${t.evRel.title}`);
@@ -696,7 +702,7 @@ function renderTasks() {
   const today = U.todayKey(), tv = taskView();
   const isLater = t => (t.notBefore && t.notBefore > today) || (t.onDay && t.onDay > today);
   const pass = t => tv.filter === 'all' ? true : tv.filter === 'high' ? !!t.prio : tv.filter === 'due' ? dueSoon(t) : tv.filter === 'none' ? !catOf(t) : t.cat === tv.filter;
-  const doneToday = id => !!S.days[today]?.habits?.[id];
+  const doneToday = (t, occ) => !!S.days[today]?.habits?.[habitKey(t, occ)];
   const open = S.tasks.filter(t => !t.done && !t.habit);
   const active = open.filter(t => !isLater(t) && !blockedNow(t));
   const shown = active.filter(pass), later = open.filter(t => isLater(t) && !blockedNow(t) && pass(t));
@@ -714,7 +720,7 @@ function renderTasks() {
     if (t.notBefore && t.notBefore > today && !t.done) meta.push('from ' + U.dayLabel(t.notBefore));
     if (t.onDay && !t.done) meta.push('on ' + U.dayLabel(t.onDay));
     return `<li class="task pri-${pr}" style="--c:${c?.color || 'var(--line)'}" data-act="edit-task" data-id="${t.id}">
-      <button class="chk ${t.done || (t.habit && doneToday(t.id)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}" aria-label="Done">✓</button>
+      <button class="chk ${t.done || (t.habit && doneToday(t, t._occ)) ? 'on' : ''}" data-act="tdone" data-id="${t.id}"${t._occ != null ? ` data-occ="${t._occ}"` : ''} aria-label="Done">✓</button>
       <div class="tb"><span class="tt">${esc(t.title)}</span>
         <span class="meta">${t.due && !t.done ? `<b class="due${dueSoon(t) ? ' soon' : ''}">${esc(dueText(t))}</b>` : ''}${tv.group !== 'cat' && c ? `<i class="cat">${esc(c.name)}</i>` : ''}${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span></div>
       ${t.done ? '' : `<button class="flag ${pr}" data-act="tpri-cycle" data-id="${t.id}" aria-label="Priority: ${PRI[pr]}">${pr === 'normal' ? '' : PRI[pr]}</button>`}</li>`;
@@ -733,11 +739,12 @@ function renderTasks() {
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
   const modeSeg = '';
   if (view === 'habits') {
-    const all = S.tasks.filter(t => t.habit && !t.done);
+    const all = S.tasks.filter(t => t.habit && !t.done)
+      .flatMap(t => { const ws = habitWhens(t); return (ws.length ? ws : ['']).map(w => ({ ...t, _w: w, _occ: ws.length > 1 ? w : undefined })); });
     const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
-    main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t.id)).length} of ${all.length} done today</small></div></header>
+    main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t, t._occ)).length} of ${all.length} done today</small></div></header>
       <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a habit" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip('<b>5m</b> time needed<br><b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekdays</b>, <b>weekend</b>, <b>after gym</b>')}</div>
-      ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => (t.habit.when || '') === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
+      ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => t._w === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
     const ta = $('#newtask');
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
     return;
@@ -834,8 +841,8 @@ function openTaskEdit(t) {
       <button class="ghost" data-act="tcat-new" data-id="${id}">+ New</button></div></section>
 
     ${hab ? `<section><p class="lbl">Habit ${tip('Comes back every day, or on the days set under Rules. Ticking it off counts for that day only.')}</p>
-    <div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${(t.habit.when || '') === v ? 'on' : ''}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
-    ${t.habit.when === 'after' ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>` : ''}
+    <div class="chips">${HABIT_WHEN.map(([v, l]) => `<button class="${v ? (habitWhens(t).includes(v) ? 'on' : '') : (!habitWhens(t).length ? 'on' : '')}" data-act="thwhen" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${habitWhens(t).includes('after') ? `<select id="thafter" data-id="${id}"><option value="">Choose…</option>${cats().map(c => `<option value="cat:${c.id}" ${t.habit.after === 'cat:' + c.id ? 'selected' : ''}>Any ${esc(c.name)} task</option>`).join('')}${S.tasks.filter(x => !x.done && x.id !== id).map(x => `<option value="${x.id}" ${t.habit.after === x.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : ''}</section>` : ''}
 
     <div class="grps">
     ${hab ? '' : grp('due', 'Deadline', dueSum, `
@@ -1225,9 +1232,9 @@ const act = {
     if (view === 'tasks' || view === 'habits') { render(); $('#newtask')?.focus(); } else { closeSheet(); replan(); }
     toast(`${n} ${view === 'habits' ? 'habits' : 'tasks'} added`);
   },
-  tdone({ id }) {
+  tdone({ id, occ }) {
     const t = findTask(id);
-    if (t.habit) { const d = getDay(U.todayKey()); d.habits ||= {}; d.habits[id] ? delete d.habits[id] : (d.habits[id] = true); touch(); return render(); }
+    if (t.habit) { const d = getDay(U.todayKey()), k = habitKey(t, occ); d.habits ||= {}; d.habits[k] ? delete d.habits[k] : (d.habits[k] = true); touch(); return render(); }
     t.done = !t.done; t.done ? (t.doneAt = Date.now()) : delete t.doneAt;
     touch(); render();
   },
@@ -1269,7 +1276,13 @@ const act = {
     touch(); refreshTaskEdit(t);
   },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
-  thwhen({ id, v }) { const t = findTask(id); t.habit = { ...(t.habit || {}), when: v || undefined }; if (v !== 'after') delete t.habit.after; touch(); refreshTaskEdit(t); },
+  thwhen({ id, v }) {
+    const t = findTask(id), cur = habitWhens(t);
+    const when = !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v];
+    t.habit = { ...(t.habit || {}), when };
+    if (!when.includes('after')) delete t.habit.after;
+    touch(); refreshTaskEdit(t);
+  },
   tmode({ v }) { taskView().mode = v; save(); render(); },
   tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },
   tday1({ id, v }) {

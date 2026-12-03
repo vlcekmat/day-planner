@@ -306,7 +306,12 @@ export async function buildPlan(key, progress = () => {}) {
     return false;
   };
   const TOD = { morning: ['06:00', '12:00'], midday: ['11:00', '14:00'], afternoon: ['12:00', '17:00'], evening: ['17:00', '23:59'] };
-  const tasks = S.tasks
+  // a habit can happen several times a day (e.g. brush teeth after waking and before bed): one entry per moment
+  const whens = t => { const w = t.habit?.when; return Array.isArray(w) ? (w.length ? w : ['']) : [w || '']; };
+  const pool = S.tasks.flatMap(t => !t.habit ? [t] : whens(t).length > 1
+    ? whens(t).map(a => ({ ...t, id: t.id + '#' + a, habit: { ...t.habit, when: a } }))
+    : [{ ...t, habit: { ...t.habit, when: whens(t)[0] } }]);
+  const tasks = pool
     .filter(t => !t.days?.length || t.days.includes(weekday))
     .filter(t => !waitForPrefDay(t))
     .filter(habitOk)
@@ -375,6 +380,10 @@ export async function buildPlan(key, progress = () => {}) {
   const res = schedule({ planStart, dayEnd, busy: busyAll, meals, tasks, breakMin: +st.breakMin || 0, zones, carried, thingAt,
     focusMin: +st.focusMin || 30, pauseMin: st.pauseMin === undefined ? 5 : +st.pauseMin, recoverMin: 15 });
   for (const b of res.blocks) if (b.taskId === '__fun') { b.type = 'fun'; delete b.taskId; }
+  for (const x of [...res.blocks, ...res.unplaced]) {
+    const id = x.taskId ?? x.id;
+    if (typeof id === 'string' && id.includes('#')) { const [base, occ] = id.split('#'); if ('taskId' in x) x.taskId = base; else x.id = base; x.occ = occ; }
+  }
   res.unplaced = res.unplaced.filter(u => u.id !== '__fun');
   const thingName = id => things.find(th => th.id === id)?.name || id;
   for (const u of res.unplaced) {
