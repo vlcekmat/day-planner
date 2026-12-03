@@ -4,7 +4,7 @@ import { S, save } from './store.js';
 import { todayKey, addDays, at } from './util.js';
 import { importEvents, eventId } from './calendar.js';
 
-export const SYNC_DAYS = 3; // today + next 2 days
+export const SYNC_DAYS = 8; // today + the next week
 
 export const hasFeeds = () => !!(S.settings.relay && (S.settings.icalFeeds || []).some(f => f.url));
 

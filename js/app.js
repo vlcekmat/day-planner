@@ -49,9 +49,27 @@ const ICONS = {
 const modeIcon = () => '';
 
 // ───────────────────────── planning ─────────────────────────
-let replanAgain = false;
+let replanAgain = false, aheadP = null, stopAhead = false;
+/** Quietly plan the next days (default: a week ahead) so they're ready when you look. */
+function planAhead() {
+  if (aheadP || planning || !S.settings.onboarded) return;
+  aheadP = (async () => {
+    const today = U.todayKey(), n = Math.max(1, +S.settings.planDays || 7);
+    for (let i = 0; i < n && !stopAhead; i++) {
+      const k = U.addDays(today, i), d = getDay(k);
+      if (d.plan && !d.plan.stale) continue;
+      if (i === 0) continue; // today is planned in the foreground
+      try { d.plan = await buildPlan(k, () => {}); } catch (e) { console.error(e); }
+      if (stopAhead) break;
+      saveNow();
+      if (curDay === k && view === 'today' && !sheetOpen && !planning) render();
+    }
+  })();
+  aheadP.finally(() => { aheadP = null; stopAhead = false; });
+}
 async function replan({ ask = true } = {}) {
   if (planning) { replanAgain = true; return; } // e.g. switched day while another day was still planning
+  if (aheadP) { stopAhead = true; await aheadP; }
   const key = curDay, d = getDay(key), now = Date.now();
   if (ask && curDay === U.todayKey() && d.plan) {
     const pending = d.plan.blocks.filter(b => (b.type === 'task' || b.type === 'meal') && !b.done && b.start < now);
@@ -69,6 +87,7 @@ async function replan({ ask = true } = {}) {
     console.error(e); toast('Planning failed: ' + e.message);
   }
   planning = null; saveNow(); render();
+  setTimeout(planAhead, 800);
   if (replanAgain) {
     replanAgain = false;
     const p = getDay(curDay).plan;
@@ -178,14 +197,16 @@ function renderToday() {
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
 
   if (!p) {
-    const nEv = d.events.filter(e => !e.allDay).length, nT = S.tasks.filter(t => !t.done).length;
-    h += `<div class="empty">
-      <p>${nEv} event${nEv === 1 ? '' : 's'} · ${nT} task${nT === 1 ? '' : 's'}</p>
-      <button class="primary" data-act="replan">Plan my day</button>
-      ${tip('Connect your Apple Calendar in Settings and your events appear here automatically.')}</div>`;
+    const nEv = d.events.filter(e => !e.allDay).length, past = curDay < U.todayKey();
+    h += past ? `<div class="empty"><p>Nothing was planned for this day.</p></div>` : `<div class="empty">
+      <p><b>${esc(U.dayLabel(curDay))} isn't planned yet</b></p>
+      <p class="muted">${nEv} event${nEv === 1 ? '' : 's'} in your calendar</p>
+      <button class="primary" data-act="replan">Plan ${isToday ? 'my day' : esc(U.dayLabel(curDay).toLowerCase())}</button>
+      ${hasFeeds() ? '' : tip('Connect your Apple Calendar in Settings and your events appear here automatically.')}</div>`;
     main.innerHTML = h; return;
   }
 
+  if (p.wake) h += `<div class="wake">Wake up at <b>${U.fmt(p.wake)}</b> · earlier than usual to get ready</div>`;
   if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
   if (p.allDay?.length) h += `<div class="allday">${p.allDay.map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
   p.questions.forEach((q, i) => { h += questionCard(q, i, d); });
@@ -216,6 +237,7 @@ function renderToday() {
 function blockRow(b, now) {
   const cur = now >= b.start && now < b.end, past = b.end <= now;
   const len = (b.end - b.start) / MIN;
+  if (b.type === 'ready') return `<div class="row ready${past ? ' past' : ''}${cur ? ' cur' : ''}"${cur ? ' id="nowblk"' : ''}><div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div><div class="card"><div class="t">Get ready</div><div class="s">${U.dur(len)} before you leave</div></div></div>`;
   if (b.type === 'break') return `<div class="row break${past ? ' past' : ''}${cur ? ' cur' : ''}"${cur ? ' id="nowblk"' : ''}><div class="tm"><b>${U.fmt(b.start)}</b></div><div class="brk">Break · ${U.dur(len)}</div></div>`;
   const hgt = Math.round(Math.min(170, Math.max(54, len * 1.15)));
   let icon = '', sub = '';
@@ -327,7 +349,7 @@ function welcomeCard() {
 // ───────────────────────── block sheets ─────────────────────────
 function openBlock(b) {
   const d = getDay(curDay);
-  if (b.type === 'break') return;
+  if (b.type === 'break' || b.type === 'ready') return;
   if (b.type === 'fun') {
     const ideas = S.tasks.filter(t => !t.done && isFun(t)).slice(0, 6);
     return openSheet(`<h3>Time for yourself ${tip('Kept free so the day is not all work. Change how much in Settings.')}</h3><p class="muted">${U.fmt(b.start)} – ${U.fmt(b.end)}</p>
@@ -436,6 +458,10 @@ const tip = html => `<button class="tip" data-act="tip" data-t="${esc(html)}" ar
 
 function constraintText(t) {
   const parts = [];
+  if (daysText(t)) parts.push(daysText(t));
+  if (t.evRel) parts.push(`${t.evRel.when} ${t.evRel.title}`);
+  if (t.duringEv?.length) parts.push('during ' + t.duringEv.join(', '));
+  if (t.withTask) { const w = findTask(t.withTask); if (w) parts.push('with ' + w.title); }
   if (windowText(t)) parts.push(windowText(t));
   if (t.where?.key) parts.push(t.where.key === 'home' ? 'Home' : 'At ' + t.where.label);
   for (const n of t.needs || []) parts.push(thingName(n));
@@ -445,6 +471,7 @@ function constraintText(t) {
 function addTasks(text) {
   let n = 0;
   for (const raw of String(text).split(/\n+/)) {
+    let days = null, evRel = null, duringEv = null;
     let where = null, cat = null, after = null, before = null, due = null, dueTime = null, perDay = null, spread = false; const needs = [];
     const hm = (h, m) => `${String(+h).padStart(2, '0')}:${m || '00'}`;
     let txt = raw
@@ -456,6 +483,8 @@ function addTasks(text) {
         spread = true; perDay = Math.round(parseFloat(n.replace(',', '.')) * (u.toLowerCase() === 'h' ? 60 : 1)); return sp;
       })
       .replace(/(^|\s)(?:spread|daily)(?=\s|$)/iu, (_, sp) => { spread = true; return sp; })
+      .replace(/(^|\s)(weekends?|weekdays?|víkend|vikend)(?=\s|$)/iu, (_, sp, w) => { days = /^week(end|ends)$|^v/i.test(w) ? [0, 6] : [1, 2, 3, 4, 5]; return sp; })
+      .replace(/(^|\s)during\s+([\p{L}][\p{L}\p{N}_-]*)/iu, (_, sp, w) => { duringEv = [eventTitles().find(x => U.norm(x) === U.norm(w)) || w]; return sp; })
       .replace(/(^|\s)#([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
         const low = tag.toLowerCase();
         let c = cats().find(x => x.id === low || x.name.toLowerCase() === low);
@@ -467,7 +496,11 @@ function addTasks(text) {
         after = hm(h1, m1); before = hm(h2, m2); return sp;
       })
       .replace(/(^|\s)(?:after|po|od)\s+(\d{1,2})(?::(\d{2}))?(?=\s|$)/iu, (_, sp, h, m) => { after = hm(h, m); return sp; })
-      .replace(/(^|\s)(?:before|by|před|pred)\s+(\d{1,2})(?::(\d{2}))?(?=\s|$)/iu, (_, sp, h, m) => { before = hm(h, m); return sp; });
+      .replace(/(^|\s)(?:before|by|před|pred)\s+(\d{1,2})(?::(\d{2}))?(?=\s|$)/iu, (_, sp, h, m) => { before = hm(h, m); return sp; })
+      .replace(/(^|\s)(after|before)\s+([\p{L}][\p{L}\p{N}_-]*)/iu, (m0, sp, w, x) => {
+        if (/^(today|tomorrow)$/i.test(x)) return m0;
+        evRel = { when: w.toLowerCase(), title: eventTitles().find(y => U.norm(y) === U.norm(x)) || x }; return sp;
+      });
     const line = txt.replace(/(^|\s)@([\p{L}\p{N}_-]+)/gu, (_, sp, tag) => {
       const low = tag.toLowerCase();
       if (low === 'home' || low === 'doma') { where = { key: 'home', label: 'Home' }; return sp; }
@@ -487,6 +520,7 @@ function addTasks(text) {
     if (!cat && cats().some(c => c.id === curFilter)) cat = curFilter; // adding while a category is shown
     S.tasks.push({ id: U.uid(), title: l.title, min, remaining: min, created: Date.now(), ...(l.prio ? { prio: true } : {}),
       ...(where ? { where } : {}), ...(needs.length ? { needs } : {}), ...(cat ? { cat } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}),
+      ...(days ? { days } : {}), ...(evRel ? { evRel } : {}), ...(duringEv ? { duringEv } : {}),
       ...(due ? { due } : {}), ...(dueTime ? { dueTime } : {}), ...(spread ? { spread } : {}), ...(perDay ? { perDay } : {}) });
     n++;
   }
@@ -566,6 +600,23 @@ function blockText(t) {
   if (b.kind === 'task') return 'after “' + (findTask(b.task)?.title || '?') + '”';
   return '';
 }
+/** Event names you have, most frequent first (for picking "after Gym", "during Work"). */
+function eventTitles() {
+  const n = new Map();
+  for (const d of Object.values(S.days)) for (const e of d.events || []) {
+    if (e.allDay || e.kind === 'move') continue;
+    const k = U.norm(e.title); const c = n.get(k) || { title: e.title, n: 0 }; c.n++; n.set(k, c);
+  }
+  return [...n.values()].sort((a, b) => b.n - a.n).map(c => c.title);
+}
+const DAYS = [[1, 'Mo'], [2, 'Tu'], [3, 'We'], [4, 'Th'], [5, 'Fr'], [6, 'Sa'], [0, 'Su']];
+function daysText(t) {
+  const d = t.days; if (!d?.length) return '';
+  const k = [...d].sort().join();
+  if (k === '1,2,3,4,5') return 'weekdays';
+  if (k === '0,6') return 'weekends';
+  return DAYS.filter(([v]) => d.includes(v)).map(([, l]) => l).join(' ');
+}
 const listJoin = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
@@ -609,7 +660,7 @@ function renderTasks() {
   const fchips = [['all', 'All', active.length], ['high', 'High', count(t => t.prio)], ['due', 'Due soon', count(dueSoon)], ...cats().map(c => [c.id, c.name, count(t => t.cat === c.id), c.color]), ['none', 'No category', count(t => !catOf(t))]]
     .filter(([id, , n]) => id === 'all' || n || tv.filter === id);
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
@@ -698,8 +749,18 @@ function openTaskEdit(t) {
     <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
       <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
       <label class="full">Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label></div>
+    <p class="lbl">Days</p>
+    <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...(t.days || [])].sort().join() === v ? 'on' : ''}" data-act="tdays" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="lbl">Around an event ${tip('E.g. after Gym, or before Work. Only planned on days with that event.')}</p>
+    <div class="chips">${[['', 'No'], ['after', 'After'], ['before', 'Before']].map(([v, l]) => `<button class="${(t.evRel?.when || '') === v ? 'on' : ''}" data-act="tevrel" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+    ${t.evRel ? `<input type="text" id="tevtitle" data-id="${id}" list="evtitles" value="${esc(t.evRel.title || '')}" placeholder="Event name, e.g. Gym"><datalist id="evtitles">${eventTitles().map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}
     <div class="chips">${later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
       <button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button></div></section>
+
+    <section><p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or one task to do it alongside (e.g. a podcast while cleaning).')}</p>
+    <div class="chips">${[...new Set([...(t.duringEv || []), ...eventTitles().slice(0, 8)])].map(x => `<button class="${t.duringEv?.includes(x) ? 'on' : ''}" data-act="tduring" data-id="${id}" data-v="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="muted small">No events yet</span>'}</div>
+    <select id="twith" data-id="${id}"><option value="">Alongside a task: none</option>${S.tasks.filter(x => !x.done && x.id !== id && x.withTask !== id).map(x => `<option value="${x.id}" ${t.withTask === x.id ? 'selected' : ''}>Alongside: ${esc(x.title)}</option>`).join('')}</select></section>
 
     <section><p class="lbl">Where ${tip("A place you won't be at anyway gets a trip planned into your day, on the way somewhere if possible.")}</p>
     <div class="chips">${[{ key: '', label: 'Anywhere' }, { key: 'home', label: 'Home' }, ...knownPlaces(), ...custom].map(p => `<button class="${(w?.key || '') === p.key ? 'on' : ''}" data-act="twhere" data-id="${id}" data-k="${esc(p.key)}" data-l="${esc(p.label)}" data-a="${esc(p.address || '')}">${esc(p.label)}</button>`).join('')}</div>
@@ -766,7 +827,8 @@ function renderSettings() {
   </section>
 
   <section><h4>Day</h4>
-    <div class="two"><label>Day starts<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Day ends<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
+    <div class="two"><label>Usually wake up<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Bedtime<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
+    <div class="two"><label>Get ready before leaving home (min) ${tip("Kept free before your first trip of the day. If you have to leave early, the plan tells you when to wake up. Breakfast can happen in it.")}<input type="number" inputmode="numeric" ${bind('settings.prepMin', st.prepMin)}></label><label>Plan ahead (days)<input type="number" inputmode="numeric" ${bind('settings.planDays', st.planDays)}></label></div>
     <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
     <div class="two"><label>Break during a task every (min)<input type="number" inputmode="numeric" ${bind('settings.focusMin', st.focusMin)}></label><label>Break length (min)<input type="number" inputmode="numeric" ${bind('settings.pauseMin', st.pauseMin)}></label></div>
     <div class="two"><label>Time for yourself per day (min) ${tip('If your task list has less fun than this, the planner keeps some evening time free for something you enjoy. 0 turns it off.')}<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>
@@ -825,7 +887,7 @@ function openAddEvent() {
 // ───────────────────────── actions ─────────────────────────
 const act = {
   tab({ v }) { view = v; if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) return replan(); refreshIfStale(); } render(); window.scrollTo(0, 0); },
-  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); if (!getDay(curDay).plan && curDay >= U.todayKey()) replan(); else refreshIfStale(); },
+  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
   replan() { replan(); },
   'plan-now'() { view = 'today'; replan(); },
@@ -996,6 +1058,20 @@ const act = {
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
   'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },
+  tday1({ id, v }) {
+    const t = findTask(id), n = +v, d = t.days || [];
+    t.days = d.includes(n) ? d.filter(x => x !== n) : [...d, n];
+    if (!t.days.length) delete t.days;
+    touch(); refreshTaskEdit(t);
+  },
+  tevrel({ id, v }) { const t = findTask(id); if (v) t.evRel = { when: v, title: t.evRel?.title || eventTitles()[0] || '' }; else delete t.evRel; touch(); refreshTaskEdit(t); },
+  tduring({ id, v }) {
+    const t = findTask(id), d = t.duringEv || [];
+    t.duringEv = d.includes(v) ? d.filter(x => x !== v) : [...d, v];
+    if (!t.duringEv.length) delete t.duringEv;
+    touch(); refreshTaskEdit(t);
+  },
   tblock({ id, v }) {
     const t = findTask(id);
     if (!v) delete t.block;
@@ -1176,6 +1252,12 @@ function onBind(e) {
     // iOS fires change while the wheel picker is still open: don't redraw (that closes it), just update the chips
     touch(); syncTaskChips(t); return;
   }
+  if (el.id === 'tevtitle' || el.id === 'twith') {
+    const t = findTask(el.dataset.id); if (!t) return;
+    if (el.id === 'tevtitle') { if (t.evRel) t.evRel.title = el.value.trim(); }
+    else if (e.type === 'change') { if (el.value) t.withTask = el.value; else delete t.withTask; }
+    touch(); return;
+  }
   if (['tbnote', 'tbuntil', 'tbtime', 'tbtask'].includes(el.id)) {
     if (el.id !== 'tbnote' && e.type !== 'change') return;
     const t = findTask(el.dataset.id); if (!t?.block) return;
@@ -1241,11 +1323,13 @@ async function autoSync() {
   try { r = await syncCalendars({ maxAge: 5 * 60e3 }); } catch (e) { toast('Calendar sync failed: ' + e.message); }
   planning = null;
   const d = getDay(curDay);
+  for (const k of r?.changed || []) if (k !== curDay && S.days[k]?.plan) S.days[k].plan.stale = true;
   if (S.settings.onboarded && curDay >= U.todayKey() && (!d.plan || r?.changed?.includes(curDay))) {
     if (r?.changed?.includes(curDay) && d.plan) toast('Calendar changed, updating plan');
     return replan();
   }
   render();
+  planAhead();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -1276,3 +1360,4 @@ if (!handleHash()) {
   if (hasFeeds()) autoSync();
   else if (!d.plan && (d.events.length || S.tasks.some(t => !t.done)) && S.settings.onboarded) replan();
 }
+setTimeout(planAhead, 3000);

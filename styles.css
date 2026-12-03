@@ -293,3 +293,10 @@ button.tip { display: inline-grid !important; width: 20px !important; height: 20
 .bring.top { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--travel-bg); border-left: 4px solid var(--travel); }
 .tedit select, .tedit #tbnote { width: 100%; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .cb-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+/* behave like an app: no double-tap zoom */
+html, body, button, a, input, label { touch-action: manipulation; }
+.wake { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--q-bg); border-left: 4px solid var(--q-line); font-size: 15px; }
+.row.ready .card { background: none; border: 1.5px dashed var(--line); border-left-width: 4px; }
+.row.ready .t { color: var(--muted); }
+.chips.days button { min-width: 42px; padding: 8px 0; text-align: center; }
+.tedit #tevtitle { width: 100%; margin-top: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }

@@ -113,9 +113,10 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
   const hardEnds = [];
   // a task waiting for another one goes right after it in the queue, and can only start once it's done
   for (const t of [...queue]) {
-    if (!t.afterTask) continue;
-    const i = queue.indexOf(t), j = queue.findIndex(x => x.id === t.afterTask);
-    if (j > i) { queue.splice(i, 1); queue.splice(queue.findIndex(x => x.id === t.afterTask) + 1, 0, t); }
+    const pre = t.afterTask || t.withTask;
+    if (!pre) continue;
+    const i = queue.indexOf(t), j = queue.findIndex(x => x.id === pre);
+    if (j > i) { queue.splice(i, 1); queue.splice(queue.findIndex(x => x.id === pre) + 1, 0, t); }
   }
   const splitPlan = (t, gs) => {
     const chunks = [];
@@ -133,7 +134,27 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     }
     return { chunks, rem };
   };
+  const companionUsed = {};
   for (const t of queue) {
+    // can be done alongside another task (e.g. a podcast while cleaning): overlap with it if it fits
+    if (t.withTask) {
+      const host = blocks.filter(b => b.taskId === t.withTask && b.type === 'task').sort((a, b) => a.start - b.start);
+      const spans = host.map(b => ({ start: Math.max(b.start, companionUsed[b.start] || b.start, t.winStart ?? -Infinity), end: Math.min(b.end, t.winEnd ?? Infinity), key: b.start }))
+        .filter(sp => sp.end > sp.start);
+      if (spans.reduce((a, sp) => a + sp.end - sp.start, 0) >= t.remaining) {
+        let left = t.remaining, n = 0;
+        const parts = [];
+        for (const sp of spans) {
+          if (left <= 0) break;
+          const len = Math.min(left, sp.end - sp.start);
+          parts.push({ type: 'task', taskId: t.id, title: t.title, start: sp.start, end: sp.start + len, during: host[0].title, alongside: true });
+          companionUsed[sp.key] = sp.start + len; left -= len;
+        }
+        if (parts.length > 1) parts.forEach(p => { p.part = ++n; });
+        blocks.push(...parts);
+        continue;
+      }
+    }
     let from = t.winStart ?? -Infinity;
     if (t.afterTask) {
       const pre = blocks.filter(b => b.taskId === t.afterTask);

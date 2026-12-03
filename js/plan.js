@@ -91,11 +91,13 @@ export async function buildPlan(key, progress = () => {}) {
   }
 
   // events still ahead; "change location" entries in the past still tell us where you are (unless GPS knows better)
-  const upcoming = active.filter(e => e.end > planStart || (e.kind === 'move' && origin?.key !== 'gps'));
+  // on later days, events before your usual wake-up still get a trip (and an earlier wake-up)
+  const legFloor = isToday || key < today ? planStart : U.at(key, '00:00');
+  const upcoming = active.filter(e => e.end > legFloor || (e.kind === 'move' && origin?.key !== 'gps'));
 
   // travel legs between events
   const legs = [], effEnd = {};
-  let loc = origin, prevEnd = planStart, prevEv = null, carAt = 'me', carLeftKey = null;
+  let loc = origin, prevEnd = legFloor, prevEv = null, carAt = 'me', carLeftKey = null;
   const hows = {};
   const moveCar = ch => {
     const next = carAfter(ch, carAt);
@@ -108,7 +110,7 @@ export async function buildPlan(key, progress = () => {}) {
     if (p.type === 'unknown') { questions.push({ kind: 'where', ev: ev.id }); after(ev); continue; }
     const dest = toRoute(p);
     if (!dest) { after(ev); continue; } // online / same place
-    if (ev.start <= planStart || !loc || same(loc, dest) || history.some(b => b.type === 'travel' && b.leg === ev.id)) { loc = dest; after(ev); continue; }
+    if (ev.start <= legFloor || !loc || same(loc, dest) || history.some(b => b.type === 'travel' && b.leg === ev.id)) { loc = dest; after(ev); continue; }
 
     progress(`Travel to ${ev.title}…`);
     if (carAt === 'left' && loc.key === carLeftKey) carAt = 'me';
@@ -193,16 +195,36 @@ export async function buildPlan(key, progress = () => {}) {
   const evBlocks = timed.map(e => ({
     type: 'event', id: 'ev-' + e.id, ev: e.id, title: e.title, start: e.start, end: effEnd[e.id] ?? e.end,
     location: locText(e), place: placeFor(e).type, skip: !!e.skip, move: e.kind === 'move',
-    mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks, okTasks: e.okTasks || [],
+    mealsOk: !!eventRule(e).meals, tasksOk: !!eventRule(e).tasks,
+    // tasks you said can be done during this event (just today, or during every event with this name)
+    okTasks: [...(e.okTasks || []), ...S.tasks.filter(t => t.duringEv?.some(x => U.norm(x) === U.norm(e.title))).map(t => t.id)],
     how: hows[e.id] ? { leg: hows[e.id].id, leave: hows[e.id].start, mode: hows[e.id].mode, summary: hows[e.id].summary, steps: hows[e.id].steps, warn: hows[e.id].warn } : null,
   }));
+
+  // getting ready: time before the first trip out of home; wake up earlier than usual if needed
+  const prep = (st.prepMin ?? 60) * MIN;
+  const firstLeg = [...legs].sort((a, b) => a.start - b.start)[0];
+  let ready = null, wake = null;
+  if (prep > 0 && firstLeg && isHome(firstLeg.from) && firstLeg.start > (isToday ? planStart - prep : legFloor)) {
+    let rs = firstLeg.start - prep;
+    const before = active.filter(e => e.end <= firstLeg.start && e.end > rs).map(e => e.end);
+    if (before.length) rs = Math.max(...before); // something at home right before you leave: get ready after it
+    if (rs < dayStart && !isToday) wake = rs;
+    const s0 = Math.max(rs, isToday ? planStart : rs);
+    if (firstLeg.start - s0 >= 5 * MIN) ready = { type: 'ready', id: 'ready', title: 'Get ready', start: s0, end: firstLeg.start, mealsOk: true };
+  }
+  if (wake) {
+    const slept = wake - (U.at(U.addDays(key, -1), st.dayEnd) + (U.at(key, st.dayEnd) <= dayStart ? 864e5 : 0));
+    if (slept < 7 * 3600e3) warnings.push(`Only about ${U.dur(Math.round(slept / MIN))} of sleep before this day. Go to bed earlier the night before?`);
+  }
 
   // meals
   const meals = [];
   for (const m of MEALS) {
     const c = st.meals[m.k];
     if (!c?.on || d.meals[m.k] || history.some(b => b.meal === m.k)) continue;
-    const winStart = U.at(key, c.from);
+    let winStart = U.at(key, c.from);
+    if (m.k === 'breakfast' && ready && ready.start < winStart) winStart = ready.start; // breakfast while getting ready
     let winEnd = U.at(key, c.to);
     if (isToday && now > winEnd) { if (now < winEnd + 90 * MIN) winEnd = planStart + 60 * MIN; else continue; }
     meals.push({ key: m.k, name: m.name, winStart, winEnd, pref: U.at(key, c.at), dur: c.dur * MIN });
@@ -211,7 +233,7 @@ export async function buildPlan(key, progress = () => {}) {
   // no free time for a meal? ask whether it's fine to eat during an event in its window
   for (const m of meals) {
     const blocking = evBlocks.filter(b => !b.skip && !b.move && !b.mealsOk);
-    const free = freeGaps(Math.max(m.winStart, planStart), m.winEnd, [...blocking, ...legs]).reduce((a, g) => a + g.end - g.start, 0);
+    const free = freeGaps(Math.max(m.winStart, planStart), m.winEnd, [...blocking, ...legs, ...(ready ? [ready] : [])].filter(b => !b.mealsOk)).reduce((a, g) => a + g.end - g.start, 0);
     if (free >= Math.min(m.dur, 15 * MIN)) continue;
     const cand = active.find(e => e.kind !== 'move' && e.start < m.winEnd && e.end > Math.max(m.winStart, planStart) && eventRule(e).meals === undefined);
     if (cand) questions.push({ kind: 'mealDuring', meal: m.key, name: m.name, ev: cand.id });
@@ -250,10 +272,20 @@ export async function buildPlan(key, progress = () => {}) {
     if (b.kind === 'until') return !!b.until && b.until > key;
     return false;
   };
+  // preferences: only on some days of the week, before/after a certain event
+  const weekday = new Date(U.at(key, '12:00')).getDay();
+  const evMatch = t => t.evRel ? active.filter(e => e.kind !== 'move' && U.norm(e.title).includes(U.norm(t.evRel.title))) : null;
   const tasks = S.tasks
+    .filter(t => !t.days?.length || t.days.includes(weekday))
+    .filter(t => !t.evRel || evMatch(t).length)
     .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && t.remaining - (reserved[t.id] || 0) >= 1 && !blockedToday(t))
     .map((t, i) => {
       const w = taskWindow(t);
+      const em = evMatch(t);
+      if (em) {
+        if (t.evRel.when === 'after') w.winStart = Math.max(w.winStart, Math.min(...em.map(e => effEnd[e.id] ?? e.end)));
+        else w.winEnd = Math.min(w.winEnd, Math.max(...em.map(e => e.start)));
+      }
       if (t.block?.kind === 'until' && t.block.until === key && t.block.untilTime) w.winStart = Math.max(w.winStart, U.at(key, t.block.untilTime));
       const dep = t.block?.kind === 'task' ? S.tasks.find(x => x.id === t.block.task) : null;
       if (t.due === key) w.winEnd = Math.min(w.winEnd, dueAt(t));
@@ -261,6 +293,7 @@ export async function buildPlan(key, progress = () => {}) {
         splittable: (st.split && t.remaining >= 45) || !!t.spread, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
         afterTask: dep && !prereqDone(dep) ? dep.id : undefined,
+        withTask: t.withTask && S.tasks.some(x => x.id === t.withTask && !x.done) ? t.withTask : undefined,
         effort: t.effort, fun: !!(t.fun || t.cat === 'fun' || (t.cat && (S.categories || []).find(c => c.id === t.cat)?.fun)) };
     });
   // work/fun balance: if your list doesn't have enough fun for today, keep some evening time for yourself
@@ -278,7 +311,7 @@ export async function buildPlan(key, progress = () => {}) {
   const evNeeds = e => (S.eventRules?.[titleKey(e)]?.bring || []).filter(id => things.some(th => th.id === id && !th.fixed));
   const packed = new Set(active.filter(e => e.end > planStart).flatMap(evNeeds));
   const carried = new Set(things.filter(th => !th.fixed && (packed.has(th.id) || (d.carry[th.id] ?? th.usually))).map(th => th.id));
-  const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs];
+  const busyAll = [...evBlocks.filter(b => !b.skip && !b.move), ...legs, ...(ready ? [ready] : [])];
   const awayFree = splitByZones(freeGaps(planStart, dayEnd, busyAll), zones)
     .filter(g => !['home', 'travel', '?'].includes(g.place)).reduce((a, g) => a + g.end - g.start, 0);
   if (awayFree >= 30 * MIN) for (const th of things) {
@@ -432,7 +465,7 @@ export async function buildPlan(key, progress = () => {}) {
   for (const b of res.blocks) {
     if (b.errand) continue;
     const ev = evBlocks.find(e => !e.skip && !e.move && e.start < b.end && e.end > b.start);
-    if (ev) b.during = ev.title;
+    if (ev && !b.during) b.during = ev.title;
   }
   // "Bring X": things a task away from home needs, noted on the trip out of home before it
   const bringTop = new Set();
@@ -451,12 +484,12 @@ export async function buildPlan(key, progress = () => {}) {
     else if (!out) need.forEach(th => bringTop.add(th.name));
   }
   for (const [k, dd] of Object.entries(S.days)) if (k > key && dd.plan) dd.plan.stale = true;
-  const blocks = [...history, ...evBlocks, ...legs, ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
+  const blocks = [...history, ...evBlocks, ...legs, ...(ready ? [ready] : []), ...res.blocks.map(b => ({ ...b, id: `${b.type}-${b.taskId || b.meal}-${b.part || 0}-${U.uid()}` }))]
     .sort((a, b) => a.start - b.start || (a.type === 'event' ? -1 : 1));
 
   return {
     blocks, planStart, dayEnd, questions, warnings: [...new Set([...warnings, ...res.warnings])],
-    unplaced: res.unplaced, bring: [...bringTop], allDay: d.events.filter(e => e.allDay).map(e => e.title),
+    unplaced: res.unplaced, bring: [...bringTop], wake, allDay: d.events.filter(e => e.allDay).map(e => e.title),
     createdAt: now, origin: origin?.label || null, zones,
   };
 }
