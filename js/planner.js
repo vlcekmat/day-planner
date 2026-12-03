@@ -125,6 +125,11 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     queue.splice(last + 1, 0, t);
   }
   for (const t of [...queue]) {
+    if (t.afterRef?.tasks) { // after any task of a category: go after them in the queue
+      queue.splice(queue.indexOf(t), 1);
+      const last = Math.max(-1, ...t.afterRef.tasks.map(id => queue.findIndex(x => x.id === id)));
+      queue.splice(last + 1, 0, t); continue;
+    }
     const pre = t.afterTask || t.withTask || t.afterRef?.task;
     if (!pre) continue;
     const i = queue.indexOf(t), j = queue.findIndex(x => x.id === pre);
@@ -196,12 +201,15 @@ export function schedule({ planStart, dayEnd, busy, meals = [], tasks = [], brea
     }
     // after a certain task, habit or meal: required, or tried first when preferred
     if (t.afterRef) {
-      const ref = blocks.filter(b => t.afterRef.meal ? b.meal === t.afterRef.meal : b.type === 'task' && String(b.taskId).split('#')[0] === t.afterRef.task);
+      const ofTask = id => blocks.filter(b => b.type === 'task' && String(b.taskId).split('#')[0] === id);
+      const ref = t.afterRef.meal ? blocks.filter(b => b.meal === t.afterRef.meal) : t.afterRef.tasks ? t.afterRef.tasks.flatMap(ofTask) : ofTask(t.afterRef.task);
       if (ref.length) {
-        const e = Math.max(...ref.map(b => b.end));
+        // after the whole task; for a category, after the first such task that ends
+        const e = t.afterRef.tasks ? Math.min(...t.afterRef.tasks.map(ofTask).filter(x => x.length).map(x => Math.max(...x.map(b => b.end)))) : Math.max(...ref.map(b => b.end));
         if (t.afterRef.must) from = Math.max(from, e); else t.softFrom = e;
       } else if (t.afterRef.at) {
         if (t.afterRef.must) from = Math.max(from, t.afterRef.at); else t.softFrom = t.afterRef.at;
+      } else if (t.afterRef.must && t.afterRef.tasks) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, nowhere: true }); continue;
       } else if (t.afterRef.must && t.afterRef.task) { unplaced.push({ id: t.id, title: t.title, min: t.remaining / MIN, waitingFor: t.afterRef.task, sameDay: true }); continue; }
     }
     let gs = splitByZones(gaps('task', t.id), zones)

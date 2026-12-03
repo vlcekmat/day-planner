@@ -367,6 +367,10 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
           if (es.length) hx.afterRef = { at: Math.min(...es.map(e => effEnd[e.id] ?? e.end)), must: !!ar.must };
           else if (ar.must) hx.drop = true; // only after an event that isn't on today
         }
+        else if (kind === 'cat') {
+          const ids = S.tasks.filter(x => x.id !== t.id.split('#')[0] && !x.done && x.cat === rid).map(x => x.id);
+          if (ids.length) hx.afterRef = { tasks: ids, must: !!ar.must }; else if (ar.must) hx.drop = true;
+        }
         else {
           const rt = S.tasks.find(x => x.id === rid);
           const doneNow = !rt || rt.done || (rt.habit && Object.keys(d.habits || {}).some(k => k.split('#')[0] === rid));

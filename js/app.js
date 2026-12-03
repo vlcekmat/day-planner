@@ -984,7 +984,7 @@ function refOptions(cur, selfId, { cats: withCats = false } = {}) {
 /** A picker for "after a task / habit / meal". */
 function afterSelect(t, must) {
   const cur = t.afterRef && !!t.afterRef.must === must ? t.afterRef.ref : '';
-  return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}"><option value="">${must ? 'Only after: nothing' : 'Ideally after: nothing'}</option>${refOptions(cur, t.id)}</select>`;
+  return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}"><option value="">${must ? 'Only after: anything' : 'Ideally after: anything'}</option>${refOptions(cur, t.id, { cats: true })}</select>`;
 }
 function prefText(t) {
   const out = [], tod = prefTod(t), d = prefDays(t);
@@ -1010,10 +1010,8 @@ function openTaskEdit(t) {
     t.block && blockText(t)].filter(Boolean).join(' · ');
   const dueSum = [t.due && dueText(t), t.spread && perDayText(t)].filter(Boolean).join(' · ');
 
-  const effort = isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['light', 'normal', 'hard'].map(v => {
-      const guess = !t.effort && effortOf({ ...t, effort: undefined, remaining: dailyMin(t) * MIN }) === v;
-      return `<button class="${(t.effort === v || guess) ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${t.effort === v ? '' : v}">${EFF[v]}${guess ? ' (auto)' : ''}</button>`;
-    }).join('')}</div>`;
+  const effort = isFun(t) ? '<p class="muted small">Fun: counts toward your time for yourself.</p>' : `<div class="seg">${['', 'light', 'normal', 'hard'].map(v =>
+      `<button class="${(t.effort || '') === v ? 'on' : ''}" data-act="teff" data-id="${id}" data-v="${v}">${v ? EFF[v] : 'Auto'}</button>`).join('')}</div>`;
 
   openSheet(`<div class="tedit">
     <p class="kind">${hab ? 'Habit' : 'Task'}</p>
@@ -1051,7 +1049,7 @@ function openTaskEdit(t) {
       <div class="chips days">${DAYS.map(([v, l]) => `<button class="${prefDays(t).includes(v) ? 'on' : ''}" data-act="tpref" data-id="${id}" data-k="day1" data-v="${v}">${l}</button>`).join('')}</div>
       <p class="lbl">After</p>
       ${afterSelect(t, false)}
-      <p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back.")}</p>
+      <p class="lbl">Effort ${tip("Hard tasks get a longer break after them and aren't planned back to back. Auto: 1h 30m or longer counts as hard, 15 min or less as light.")}</p>
       ${effort}
       <p class="lbl">Can be done during ${tip('Events where you can do this too (e.g. emails on the train), or a task to do it alongside (e.g. a podcast while cleaning).')}</p>
       <div class="chips">${[...new Set([...(t.duringEv || []), ...eventTitles().slice(0, 8)])].map(x => `<button class="${t.duringEv?.includes(x) ? 'on' : ''}" data-act="tduring" data-id="${id}" data-v="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="muted small">No events yet</span>'}</div>
