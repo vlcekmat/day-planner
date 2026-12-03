@@ -564,3 +564,5 @@ button:active { transform: scale(.97); }
 .nowbar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .nowbar::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: var(--p); background: var(--bad); border-radius: 0 2px 2px 0; }
 .row.cur .card { box-shadow: none; }
+/* the plan pages sideways with your finger; up and down still scroll */
+main.pager { touch-action: pan-y; }

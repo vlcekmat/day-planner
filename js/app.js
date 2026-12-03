@@ -320,6 +320,7 @@ function render() {
   $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['habits', ICONS.habits, 'Habits'], ['tasks', ICONS.tasks, 'Tasks'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
   $('#fab').hidden = view === 'settings' || (view === 'today' && weekView);
+  main.classList.toggle('pager', view === 'today' && !weekView);
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
   animateScreen();
 }
@@ -2218,6 +2219,45 @@ function unfixBlock(b, key) {
   else if (getDay(key).pins) delete getDay(key).pins[pinKey(b)];
 }
 const fixBtn = b => isFixed(b) ? `<button class="on" data-act="unfix" data-id="${b.id}">Fixed here · let the planner move it</button>` : `<button data-act="fix" data-id="${b.id}">Keep it here when replanning</button>`;
+// ── swipe the plan sideways to page through days, like a calendar ──
+let pager = null;
+document.addEventListener('pointerdown', ev => {
+  if (view !== 'today' || weekView || sheetOpen || ev.button > 0) return;
+  if (!ev.target.closest('#main') || ev.target.closest('input, select, textarea, .chips, .filters, [data-swipe]')) return;
+  pager = { x0: ev.clientX, y0: ev.clientY, t0: Date.now(), dx: 0, on: false };
+});
+addEventListener('pointermove', ev => {
+  if (!pager || drag) { pager = drag ? null : pager; return; }
+  const dx = ev.clientX - pager.x0, dy = ev.clientY - pager.y0;
+  if (!pager.on) {
+    if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { pager = null; return; } // scrolling up or down
+    if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    pager.on = true; clearTimeout(dragTimer); main.classList.remove('in-l', 'in-r', 'in-up'); main.style.transition = 'none';
+  }
+  ev.preventDefault();
+  const atStart = curDay <= U.todayKey();
+  pager.dx = dx > 0 && atStart ? dx * 0.25 : dx; // no days before today: it only gives a little
+  main.style.transform = `translateX(${pager.dx}px)`;
+  main.style.opacity = String(1 - Math.min(0.5, Math.abs(pager.dx) / innerWidth));
+}, { passive: false });
+const pagerEnd = () => {
+  const g = pager; pager = null;
+  if (!g?.on) return;
+  dragEatClick = true; setTimeout(() => { dragEatClick = false; }, 400);
+  const w = innerWidth, fast = Math.abs(g.dx) > 40 && Math.abs(g.dx) / (Date.now() - g.t0) > 0.45;
+  const dir = g.dx < 0 ? 1 : -1, ok = (Math.abs(g.dx) > w * 0.28 || fast) && !(dir < 0 && curDay <= U.todayKey());
+  main.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1), opacity .2s';
+  if (!ok) { main.style.transform = ''; main.style.opacity = ''; setTimeout(() => { main.style.transition = ''; }, 220); return; }
+  main.style.transform = `translateX(${-dir * w * 0.6}px)`; main.style.opacity = '0';
+  setTimeout(() => {
+    main.style.transition = 'none'; main.style.transform = ''; main.style.opacity = '';
+    act.day({ n: dir });
+    requestAnimationFrame(() => { main.style.transition = ''; });
+  }, 170);
+};
+addEventListener('pointerup', pagerEnd);
+addEventListener('pointercancel', () => { if (pager?.on) pagerEnd(); else pager = null; });
+
 let drag = null, dragTimer = null, dragEatClick = false;
 const DRAG_PX_PER_5MIN = 7, DRAG_DAY_PX = 80;
 document.addEventListener('pointerdown', ev => {
