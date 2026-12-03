@@ -142,7 +142,11 @@ const CS = {
   'Moved. Change it again any time.': 'Přesunuto. Kdykoli to můžete změnit.', 'Backup restored': 'Záloha obnovena', 'That file is not a valid backup': 'Tento soubor není platná záloha',
   'Set your home address in Settings first': 'Nejdřív nastavte adresu domova v Nastavení', 'Type an address first': 'Nejdřív napište adresu', 'Type an address': 'Napište adresu',
   'Paste a key first': 'Nejdřív vložte klíč', 'No events found in that text': 'V textu nebyly nalezeny žádné události', 'No extra time': 'Bez rezervy',
-  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Style': 'Styl', 'Minimal': 'Minimalistický', 'Tinted': 'Tónovaný', 'Paper': 'Papír', 'Contrast': 'Kontrastní', 'Undone': 'Vráceno',
+  'Updating…': 'Aktualizuji…', 'Nothing to undo': 'Není co vrátit', 'Wake up at': 'Vstávejte v', '1. Your home address': '1. Adresa domova', '2. Connect your Apple Calendar (one-time setup) in': '2. Připojte Apple Kalendář (jednorázově) v',
+  '3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).': '3. Volitelně: přidejte klíč Google Maps v Nastavení pro aktuální dopravu a spoje (jinak hrubý odhad).',
+  '4. Add your tasks in the': '4. Přidejte úkoly na kartě', 'tab, then tap': 'a pak klepněte na', 'Go to': 'Jděte na', 'Address': 'Adresa',
+  'APIs & Services → Library → enable': 'APIs & Services → Library → zapněte', 'Credentials → Create credentials →': 'Credentials → Create credentials →',
+  'Edit the key → Application restrictions:': 'Upravte klíč → Application restrictions:', 'API restrictions:': 'API restrictions:', 'earlier than usual to get ready': 'dřív než obvykle, abyste se stihli připravit', 'Style': 'Styl', 'Minimal': 'Minimalistický', 'Tinted': 'Tónovaný', 'Paper': 'Papír', 'Contrast': 'Kontrastní', 'Undone': 'Vráceno',
   // more, found while walking through the app in Czech
   'Where:': 'Kde:', 'Eat meals': 'Jíst', 'Do tasks': 'Dělat úkoly', 'Skip this event': 'Vynechat tuto událost', '✓ Done': '✓ Hotovo', '✓ Eaten': '✓ Snědeno',
   'Edit task…': 'Upravit úkol…', 'Errands': 'Pochůzky', 'Work': 'Práce', 'Personal': 'Osobní', 'Several days': 'Více dní', 'Early meeting': 'Brzká schůzka',
@@ -172,6 +176,7 @@ const DAYS = { Mon: 'po', Tue: 'út', Wed: 'st', Thu: 'čt', Fri: 'pá', Sat: 's
 const tdur = s => s.replace(/(\d+)h (\d+)m\b/g, '$1 h $2 min').replace(/(\d+)h\b/g, '$1 h');
 const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
 const RX = [
+  [/^from (today|tomorrow|yesterday)$/, (m, d) => ({ today: 'z dneška', tomorrow: 'ze zítřka', yesterday: 'ze včerejška' })[d]],
   [/^(Car|Walk|Bike|Public transport) about (.+) \(rough estimate\)$/, (m, k, a) => `${{ Car: 'Autem', Walk: 'Pěšky', Bike: 'Na kole', 'Public transport': 'Hromadnou dopravou' }[k]} asi ${tdur(a)} (hrubý odhad)`],
   [/^and (\d+) more$/, 'a dalších $1'],
   [/^Skip (.+) today$/, (m, a) => 'Dnes vynechat ' + (CS[a.charAt(0).toUpperCase() + a.slice(1)] || a).toLowerCase()],
@@ -214,7 +219,7 @@ const RX = [
   [/^(\d+ min) before you leave$/, '$1 před odchodem'],
   [/^Planned (\d{1,2}:\d{2})$/, 'Naplánováno $1'],
   [/^Planned (\d{1,2}:\d{2}) · from (.+)$/, (m, t, f) => `Naplánováno ${t} · z: ${CS[f] || f}`],
-  [/^from (.+)$/, (m, a) => 'z: ' + (CS[a] || a)],
+  [/^from ([^·]+)$/, (m, a) => 'z: ' + (CS[a] || a)],
   [/^Planned (today|tomorrow|.+) (\d{1,2}:\d{2})–(\d{1,2}:\d{2})(.*)$/, (m, d, a, b, rest) => `Naplánováno ${({ today: 'dnes', tomorrow: 'zítra' })[d] || d} ${a}–${b}${rest.replace(/today/g, 'dnes').replace(/tomorrow/g, 'zítra')}`],
   [/^Where is “(.+)”\?$/, 'Kde je „$1“?'],
   [/^Add as a possible place for “(.+)”$/, 'Přidat jako možné místo pro „$1“'],
