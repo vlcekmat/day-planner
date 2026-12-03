@@ -79,7 +79,10 @@ export function importEvents(list, { days, keepFeeds = [] } = {}) {
     const before = sig(d.events);
     const merged = evs.map(e => {
       const o = old[e.id];
-      return o ? { ...e, skip: o.skip, place: o.place, leaveEarly: o.leaveEarly } : e;
+      if (!o) return e;
+      // keep decisions and planner-only edits; the calendar's own values become the "original"
+      return { ...e, ...(o.edit || {}), edit: o.edit, orig: o.edit ? { title: e.title, start: e.start, end: e.end } : undefined,
+        skip: o.skip, place: o.place, leaveEarly: o.leaveEarly, mealsOk: o.mealsOk, tasksOk: o.tasksOk };
     });
     d.events = [...d.events.filter(keep), ...merged];
     if (sig(d.events) !== before) changed.push(key);

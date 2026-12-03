@@ -217,7 +217,7 @@ function blockRow(b, now) {
       <div class="tm"><b>${U.fmt(b.start)}</b></div><div class="card"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div></div>`;
   } else if (b.type === 'event') {
     icon = '';
-    sub = b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '';
+    sub = (findEv(b.ev)?.edit ? '<b>Edited</b> · ' : '') + (b.skip ? 'Skipped' : b.place === 'online' ? 'Online' : b.place === 'unknown' ? 'Location unknown' : b.location ? esc(b.location) : '');
     if (b.how && !b.skip) sub += `<span class="how">Leave ${U.fmt(b.how.leave)} · ${esc(b.how.summary || MODE_LABEL[b.how.mode])}</span>`;
   } else if (b.type === 'travel') {
     icon = modeIcon(b.mode);
@@ -323,7 +323,12 @@ function openBlock(b) {
     const e = findEv(b.ev); if (!e) return;
     const p = placeFor(e);
     const where = p.type === 'online' ? 'Online / no travel' : p.type === 'same' ? 'Same place as before' : p.type === 'home' ? 'Home' : p.type === 'addr' ? '' + esc(p.address) : 'Unknown';
-    openSheet(`<h3>${esc(e.title)}</h3><p class="muted">${U.fmt(e.start)} – ${U.fmt(e.end)}${e.source === 'manual' ? ' · added manually' : ''}</p>
+    const now = Date.now(), running = curDay === U.todayKey() && e.start <= now && now < e.end;
+    openSheet(`<h3>${esc(e.title)}</h3><p class="muted">${U.fmt(e.start)} – ${U.fmt(e.end)}${e.source === 'manual' ? ' · added manually' : ''}${e.edit ? ' · edited in planner' : ''}</p>
+      ${running ? `<button class="primary" data-act="ev-finish" data-id="${e.id}">Finished now</button>
+        <div class="chips"><button data-act="ev-extend" data-id="${e.id}" data-m="15">Running late +15 min</button><button data-act="ev-extend" data-id="${e.id}" data-m="30">+30 min</button></div>` : ''}
+      <button data-act="ev-edit" data-id="${e.id}">Edit in planner (name, time)</button>
+      ${e.edit ? `<button data-act="ev-reset" data-id="${e.id}">Back to calendar version (${esc(e.orig?.title || '')} ${e.orig ? U.fmt(e.orig.start) + '–' + U.fmt(e.orig.end) : ''})</button>` : ''}
       <p><b>Where:</b> ${where}</p>
       ${b.how ? `<p class="lbl">How to get there · leave ${U.fmt(b.how.leave)}</p>${stepList(b.how.steps)}<button data-act="open" data-id="${b.how.leg}">Change how I get there</button>` : ''}
       ${p.type === 'addr' ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}" target="_blank" rel="noopener">Open in Maps</a>` : ''}
@@ -372,6 +377,15 @@ function setLegPref(leg, patch) {
   const next = { ...legPref(d.legModes[leg]), ...patch };
   if (!next.mode && !next.vehicles?.length) delete d.legModes[leg]; else d.legModes[leg] = next;
   closeSheet(); save(); replan({ ask: false });
+}
+
+/** Change an event only inside the planner. Calendar events keep their edit across syncs. */
+function editEvent(e, patch) {
+  if (e.source === 'cal') {
+    if (!e.orig) e.orig = { title: e.title, start: e.start, end: e.end };
+    e.edit = { ...(e.edit || {}), ...patch };
+  }
+  Object.assign(e, patch);
 }
 
 // ───────────────────────── tasks ─────────────────────────
@@ -606,6 +620,27 @@ const act = {
     rules[r] = on; delete e[r === 'meals' ? 'mealsOk' : 'tasksOk'];
     closeSheet(); save(); replan({ ask: false });
   },
+  'ev-finish'({ id }) {
+    const e = findEv(id), now = Date.now();
+    editEvent(e, { end: Math.max(e.start + MIN, now) });
+    toast('Freed up the rest of the time');
+    closeSheet(); save(); replan({ ask: false });
+  },
+  'ev-extend'({ id, m }) { const e = findEv(id); editEvent(e, { end: Math.max(e.end, Date.now()) + +m * MIN }); closeSheet(); save(); replan({ ask: false }); },
+  'ev-edit'({ id }) {
+    const e = findEv(id), hm = t => `${U.pad(new Date(t).getHours())}:${U.pad(new Date(t).getMinutes())}`;
+    openSheet(`<h3>Edit in planner</h3><p class="muted small">Only changes this plan. ${e.source === 'cal' ? 'Your calendar stays as it is.' : ''}</p>
+      <input type="text" id="ee-t" value="${esc(e.title)}">
+      <div class="two"><label>Start<input type="time" id="ee-s" value="${hm(e.start)}"></label><label>End<input type="time" id="ee-e" value="${hm(e.end)}"></label></div>
+      <button class="primary" data-act="ev-edit-save" data-id="${id}">Save & replan</button>`);
+  },
+  'ev-edit-save'({ id }) {
+    const e = findEv(id), key = U.keyOf(e.start);
+    const start = U.at(key, $('#ee-s').value), end = Math.max(U.at(key, $('#ee-e').value), start + 5 * MIN);
+    editEvent(e, { title: $('#ee-t').value.trim() || e.title, start, end });
+    closeSheet(); save(); replan({ ask: false });
+  },
+  'ev-reset'({ id }) { const e = findEv(id); Object.assign(e, e.orig || {}); delete e.edit; delete e.orig; closeSheet(); save(); replan({ ask: false }); },
   'ev-skip'({ id }) { const e = findEv(id); e.skip = !e.skip; closeSheet(); save(); replan({ ask: false }); },
   'ev-del'({ id }) { const d = getDay(curDay); d.events = d.events.filter(e => e.id !== id); closeSheet(); save(); replan({ ask: false }); },
   'pick-opt'({ id, i }) { const b = findBlock(id), o = b.options[+i]; setLegPref(b.leg, { mode: o.mode, via: o.via || null }); },
