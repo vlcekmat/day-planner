@@ -24,6 +24,7 @@ function toast(msg, action) {
 }
 function openSheet(html) {
   $('#sheet .body').innerHTML = html;
+  $('#sheet .panel').scrollTop = 0;
   $('#sheet').classList.add('open');
   sheetOpen = true;
 }
@@ -784,6 +785,43 @@ function onBind(e) {
 document.addEventListener('input', onBind);
 document.addEventListener('change', onBind);
 $('#sheet .backdrop').addEventListener('click', closeSheet);
+
+// Swipe the sheet down to dismiss it (from the handle, or anywhere when its content is scrolled to the top).
+(() => {
+  const panel = $('#sheet .panel'), backdrop = $('#sheet .backdrop');
+  let y0 = null, t0 = 0, dy = 0, dragging = false, fromGrab = false;
+  panel.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || e.target.closest('input, textarea, select')) return;
+    fromGrab = !!e.target.closest('.grab');
+    if (!fromGrab && panel.scrollTop > 0) return;
+    y0 = e.touches[0].clientY; t0 = Date.now(); dy = 0; dragging = false;
+  }, { passive: true });
+  panel.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (!dragging) {
+      if (dy < -6) { y0 = null; return; } // scrolling up through the content
+      if (dy < 6 || (!fromGrab && panel.scrollTop > 0)) return;
+      dragging = true; panel.style.transition = 'none'; backdrop.style.transition = 'none';
+    }
+    e.preventDefault();
+    const d = Math.max(0, dy);
+    panel.style.transform = `translateY(${d}px)`;
+    backdrop.style.opacity = String(Math.max(0, 1 - d / panel.offsetHeight));
+  }, { passive: false });
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (!dragging) return;
+    dragging = false;
+    const speed = dy / Math.max(1, Date.now() - t0); // px per ms
+    panel.style.transition = backdrop.style.transition = '';
+    panel.style.transform = backdrop.style.opacity = '';
+    if (dy > panel.offsetHeight * 0.25 || (dy > 40 && speed > 0.5)) closeSheet();
+  };
+  panel.addEventListener('touchend', end);
+  panel.addEventListener('touchcancel', end);
+})();
 
 // Pull calendar changes when the app is opened / brought back, replan if today changed.
 async function autoSync() {

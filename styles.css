@@ -168,7 +168,7 @@ label.btn { color: var(--text); font-size: 16px; margin: 0; }
 /* sheet */
 #sheet { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
 #sheet .backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.35); opacity: 0; transition: opacity .2s; }
-#sheet .panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 88dvh; overflow-y: auto; background: var(--panel); border-radius: 20px 20px 0 0; padding: 6px 16px calc(20px + var(--safe-b)); transform: translateY(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1); max-width: 640px; margin: 0 auto; }
+#sheet .panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-radius: 20px 20px 0 0; padding: 6px 16px calc(20px + var(--safe-b)); transform: translateY(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1); max-width: 640px; margin: 0 auto; }
 #sheet.open { pointer-events: auto; }
 #sheet.open .backdrop { opacity: 1; }
 #sheet.open .panel { transform: none; }
