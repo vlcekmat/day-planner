@@ -164,6 +164,8 @@ function planAhead() {
     else if (!sheetOpen && !planning && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) render();
   });
 }
+/** Your edits aren't in the plan yet: a calm notice at the top, like the deadline alert. */
+const replanNotice = (actName = 'plan-now') => dirty && !planning ? `<div class="notice ask"><div class="nh"><span><b>Your changes aren't in the plan yet</b><small>${esc(U.dayLabel(curDay))}'s plan still shows the old version</small></span><button class="pill" data-act="${actName}">Replan</button></div></div>` : '';
 /** What changed for your tasks between two plans, in a few short lines. */
 function planDiff(a, b) {
   if (!a || !b) return [];
@@ -388,6 +390,7 @@ function renderToday() {
   // one change per row: what, and from when to when
   const chg = c => typeof c === 'string' ? `<li><span class="cn">${esc(c)}</span></li>` : `<li><span class="cn">${esc(c.title)}</span><span class="ct">${c.gone ? `<s>${U.fmt(c.from)}</s><em>not today</em>`
     : c.from != null ? `<s>${U.fmt(c.from)}</s><i>→</i><b>${U.fmt(c.to)}</b>` : `<em>new</em><b>${U.fmt(c.to)}</b>`}</span></li>`;
+  if (dirty && p) h += replanNotice('replan');
   if (d.better) h += `<div class="notice good"><div class="nh"><span><b>Found a better plan</b><small>${d.better.gain >= 60 ? U.dur(d.better.gain) + ' more' : 'More'} of your tasks fit today</small></span></div>
     ${d.better.lines.length ? `<ul class="chg">${d.better.lines.map(chg).join('')}</ul>` : ''}
     <div class="two"><button class="primary" data-act="better-use">Use it</button><button data-act="better-no">Not now</button></div></div>`;
@@ -439,7 +442,7 @@ function renderToday() {
     h += `<div class="card-box"><div class="cb-head"><b>Didn't fit today</b>${tip('These stay on your list and come back tomorrow.')}</div>
       ${p.unplaced.map(u => `<div class="unpl" data-act="edit-task" data-id="${u.id}"><span>${esc(u.title)}${u.reason ? `<small class="muted">${esc(u.reason)}</small>` : ''}</span> <span class="chip">${u.partial ? 'remaining ' : ''}${U.dur(u.min)}</span></div>`).join('')}</div>`;
   }
-  h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}${dirty ? ' · <b>changes pending — tap Replan</b>' : ''}</p>`;
+  h += `<p class="meta">Planned ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${p.origin ? ` · from ${esc(p.origin)}` : ''}</p>`;
   main.innerHTML = h;
   if (scrollNow) { scrollNow = false; requestAnimationFrame(() => ($('#nowblk') || $('#nowline'))?.scrollIntoView({ block: 'center' })); }
 }
@@ -945,11 +948,11 @@ function renderTasks() {
     const all = S.tasks.filter(t => t.habit && !t.done)
       .flatMap(t => { const ws = habitWhens(t); return (ws.length ? ws : ['']).map(w => ({ ...t, _w: w, _occ: ws.length > 1 ? w : undefined })); });
     const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
-    main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t, t._occ)).length} of ${all.length} done today</small></div></header>
+    main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t, t._occ)).length} of ${all.length} done today</small></div></header>${replanNotice()}
       ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => t._w === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
     return;
   }
-  main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
+  main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>${replanNotice()}
 
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
@@ -958,7 +961,7 @@ function renderTasks() {
     ${later.length ? section('Later', later) : ''}
     ${blocked.length ? section('Blocked', blocked) : ''}
     ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
-    ${dirty ? `<div class="sticky"><button class="primary" data-act="plan-now">Update ${U.dayLabel(curDay).toLowerCase()}'s plan</button></div>` : ''}`;
+`;
 }
 
 function durChips(id, cur) {

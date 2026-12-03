@@ -496,3 +496,6 @@ details.adv > summary { color: var(--muted); font-weight: 600; }
 .swipebg.arm { background: var(--bad, #e5484d); }
 .wzhead { grid-template-columns: 40px 1fr auto 36px; }
 .wzx { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--line); color: var(--text); font-size: 19px; line-height: 1; justify-self: end; }
+.notice.ask { border-left-color: var(--q-line, #f2d675); }
+.notice.ask .nh { padding-bottom: 12px; }
+.notice.ask .pill { flex: none; }
