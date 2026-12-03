@@ -155,8 +155,13 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
       if (prevRunning && prevEv.leaveEarly) {
         effEnd[prevEv.id] = Math.max(prevEv.start, ch.leave);
       } else {
-        const len = ch.arrive - ch.leave, newArrive = prevEnd + len, late = Math.round((newArrive - ev.start) / MIN);
-        blk.start = prevEnd; blk.end = newArrive;
+        let len = ch.arrive - ch.leave, newStart = prevEnd, newArrive = prevEnd + len;
+        if (ch.steps?.some(s => s.src)) { // a timetable trip: catch a later connection, not the same one later
+          const later = (await legOptions(loc, dest, { departAt: prevEnd }, pref, carAt)).options.find(o => o.mode === ch.mode && o.steps?.some(s => s.src));
+          if (later) { newStart = later.leave; newArrive = later.arrive; len = newArrive - newStart; Object.assign(blk, { summary: later.summary, steps: later.steps }); }
+        }
+        const late = Math.round((newArrive - ev.start) / MIN);
+        blk.start = newStart; blk.end = newArrive;
         if (late > 0) {
           blk.warn = prevRunning ? `~${late} min late` : `Leave now · ~${late} min late`;
           if (prevRunning && prevEv.end <= ev.start && !d.okLate.includes(ev.id)) {
