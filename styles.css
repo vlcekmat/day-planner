@@ -281,3 +281,11 @@ main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-sh
 /* "?" buttons must never take the full-width button styles */
 button.tip { display: inline-grid !important; width: 20px !important; height: 20px; margin: 0 0 0 4px !important; padding: 0 !important; border-radius: 50% !important; }
 .addbar button.tip { width: 28px !important; height: 28px; }
+/* iOS date/time fields have an intrinsic min width; let them shrink into their columns */
+.times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.times label { min-width: 0; }
+.times input { display: block; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; min-height: 40px; }
+.times input::-webkit-date-and-time-value { text-align: left; }
+.times label.full { grid-column: 1 / -1; }
+.times.due2 { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.task .meta { margin: 2px 0 0; }

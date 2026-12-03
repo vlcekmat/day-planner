@@ -658,7 +658,7 @@ function openTaskEdit(t) {
     <div class="chips">${presets.map(([a, b, l]) => `<button class="${(t.after || '') === a && (t.before || '') === b ? 'on' : ''}" data-act="twin" data-id="${id}" data-a="${a}" data-b="${b}">${l}</button>`).join('')}</div>
     <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
       <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
-      <label>Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label></div>
+      <label class="full">Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label></div>
     <div class="chips">${later ? `<button class="on" data-act="unsnooze" data-id="${id}">Not today (tap to undo)</button>` : `<button data-act="snooze" data-id="${id}">Not today</button>`}
       <button data-act="ttop" data-id="${id}">${S.tasks[0]?.id === id ? 'At the top of my order' : 'Move to top of my order'}</button></div></section>
 
