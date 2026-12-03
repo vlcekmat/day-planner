@@ -7,7 +7,7 @@ import { MODE_LABEL, VEHICLES, navUrl, testKey } from './travel.js';
 import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleOption, removeTitleOption, placeLabel, eventRule } from './plan.js';
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
-import { startI18n, lang, locale } from './i18n.js';
+import { startI18n, lang, locale, tr } from './i18n.js';
 U.setLoc(locale());
 
 const { MIN, esc } = U;
@@ -1601,7 +1601,7 @@ function openMeal(k) {
   const name = mealList().find(m => m.k === k)?.name || 'Meal', st = S.settings;
   mealOpen = k;
   openSheet(`<div class="mealedit"><p class="kind">Meal</p>
-    <input type="text" class="ttl-in" id="mealname" data-meal="${k}" value="${esc(name)}">
+    <input type="text" class="ttl-in" id="mealname" data-meal="${k}" value="${esc(c.name ? name : tr(name))}">
     <label class="tog">Plan it every day<input type="checkbox" data-act="meal-on" data-k="${k}" ${c.on ? 'checked' : ''}></label>
     <p class="lbl">When ${tip('Ideal is when the planner aims for. It never goes before Earliest or after Latest.')}</p>
     <div class="three"><label>Earliest<input type="time" ${bind(`settings.meals.${k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${k}.to`, c.to)}></label></div>

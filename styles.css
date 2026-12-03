@@ -704,3 +704,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 /* let the tinted glow show through the pinned header */
 :root[data-style="tinted"] :is(.top, .stripbar) { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .top { margin-inline: -14px; padding-inline: 14px; }
+/* iOS date/time fields: centre the value vertically (WebKit puts it at the top otherwise) */
+input[type=time], input[type=date] { height: 44px; min-height: 44px; padding-top: 0; padding-bottom: 0; line-height: 42px; }
+input[type=time]::-webkit-date-and-time-value, input[type=date]::-webkit-date-and-time-value { margin: 0; padding: 0; line-height: 42px; min-height: 42px; }
+input[type=time]::-webkit-datetime-edit, input[type=date]::-webkit-datetime-edit { padding: 0; line-height: 42px; }
+.setpage label:has(> input[type=time]) > input { height: 40px; min-height: 40px; line-height: 38px; }
+.setpage label:has(> input[type=time]) > input::-webkit-date-and-time-value { text-align: center; line-height: 38px; min-height: 38px; }
