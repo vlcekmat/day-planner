@@ -115,7 +115,9 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     progress(`Travel to ${ev.title}…`);
     if (carAt === 'left' && loc.key === carLeftKey) carAt = 'me';
     const pref = legPref(d.legModes[ev.id]);
-    const r = await legOptions(loc, dest, { arriveBy: ev.start - (ev.kind === 'move' ? 0 : st.buffer) * MIN }, pref, carAt);
+    // arrive early: your usual margin plus any extra time for this event (or every event with this name)
+    const pillow = ev.pillow ?? S.eventRules?.[titleKey(ev)]?.pillow ?? 0;
+    const r = await legOptions(loc, dest, { arriveBy: ev.start - (ev.kind === 'move' ? 0 : (+st.buffer || 0) + pillow) * MIN }, pref, carAt);
     if (r.apiError) warnings.push(`Google Maps: ${r.apiError} — using rough estimates.`);
     if (r.geoError === 'destination') { questions.push({ kind: 'unclear', ev: ev.id }); after(ev); continue; }
     if (r.geoError) { warnings.push(`Couldn't find “${loc.label}” on the map.`); loc = dest; after(ev); continue; }

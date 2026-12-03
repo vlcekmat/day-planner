@@ -659,6 +659,14 @@ function openMove(kind, id) {
 
 const stepList = steps => `<ol class="route">${(steps || []).map(st => `<li class="st-${st.type}">${esc(st.text)}</li>`).join('')}</ol>`;
 
+/** Extra time on a trip to an event: arrive earlier, just to be sure. */
+function pillowPick(b) {
+  const e = findEv(b.leg); if (!e) return '';
+  const rule = S.eventRules?.[titleKey(e)]?.pillow, cur = e.pillow ?? rule ?? 0, usual = +S.settings.buffer || 0;
+  return `<p class="lbl">Extra time, just to be sure ${tip(`Arrive this much earlier.${usual ? ` On top of your usual ${usual} min for every trip (Settings).` : ''}`)}</p>
+    <div class="chips">${[0, 5, 10, 15, 30].map(m => `<button class="${cur === m ? 'on' : ''}" data-act="pillow" data-ev="${e.id}" data-m="${m}">${m ? '+' + m + ' min' : 'None'}</button>`).join('')}</div>
+    ${cur ? `<div class="chips"><button class="${rule === cur ? 'on' : ''}" data-act="pillow-all" data-ev="${e.id}">Every time for “${esc(e.title)}”</button></div>` : ''}`;
+}
 function openTravel(b) {
   const d = getDay(curDay), pref = legPref(d.legModes[b.leg]);
   const veh = pref.vehicles || [];
@@ -681,6 +689,7 @@ function openTravel(b) {
     ${S.settings.hasCar !== false ? `<p class="lbl">Drive to a station, then public transport</p>
     <div class="addr"><input type="text" id="via-addr" placeholder="e.g. a train station or P+R"><button data-act="via-new" data-leg="${b.leg}">Use</button></div>
     <label class="rem"><input type="checkbox" id="via-rem" checked> Save as a transfer point</label>` : ''}
+    ${pillowPick(b)}
     ${pref.mode || veh.length ? `<button data-act="pick-mode" data-leg="${b.leg}" data-m="">Reset to my default (${MODE_LABEL[S.settings.mode]})</button>` : ''}
 `);
 }
@@ -1483,7 +1492,7 @@ function renderSettings() {
     <label class="tog">Start from my current GPS location when replanning<input type="checkbox" data-bind="settings.useGps" ${st.useGps ? 'checked' : ''}></label>
     <label class="tog">I have a car available<input type="checkbox" data-bind="settings.hasCar" ${st.hasCar !== false ? 'checked' : ''}></label>
     <label>Preferred way to travel<select data-bind="settings.mode">${Object.entries(MODE_LABEL).filter(([k]) => k !== 'walk' && k !== 'bike').map(([k, l]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label>Arrive early by (min)<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
+    <label>Extra time for every trip (min) ${tip('A time pillow: you arrive this much early everywhere. Add more for a single trip in its sheet.')}<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
     <label class="tog">Plan the trip back home at the end of the day<input type="checkbox" data-bind="settings.returnHome" ${st.returnHome ? 'checked' : ''}></label>
     
     <details class="adv"><summary>Advanced</summary><p class="lbl">Transfer points ${tip('E.g. the train station or P+R where you park and continue by public transport.')}</p>
@@ -1903,6 +1912,19 @@ const act = {
   wz({ k, v }) { wizAnswer(k, v); },
   'wz-next'() { wizNext(); },
   'wz-close'() { wizClose(); },
+  pillow({ ev, m }) {
+    const e = findEv(ev); if (!e) return;
+    const r = S.eventRules?.[titleKey(e)];
+    if (r?.pillow != null && r.pillow !== +m) { if (+m) r.pillow = +m; else delete r.pillow; } // changing it changes the "every time" too
+    if (+m === (r?.pillow ?? 0)) delete e.pillow; else e.pillow = +m;
+    touch(); save(); closeSheet(); replan({ ask: false }); toast(+m ? `Leaving ${m} min earlier` : 'No extra time');
+  },
+  'pillow-all'({ ev }) {
+    const e = findEv(ev); if (!e) return;
+    const r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), cur = e.pillow ?? r.pillow ?? 0;
+    if (r.pillow === cur) { delete r.pillow; e.pillow = cur; } else { r.pillow = cur; delete e.pillow; } // this trip keeps its extra time either way
+    touch(); save(); refreshSheet(() => openTravel(getDay(curDay).plan.blocks.find(x => x.type === 'travel' && x.leg === ev)));
+  },
   'wz-detail'({ k }) { wiz.detail = k || null; wizRender(); },
   'wz-cat-new'() {
     const name = $('#wzcat')?.value.trim(); if (!name) return;
