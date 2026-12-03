@@ -476,7 +476,22 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     if (!t?.where?.address || !(t.needs || []).every(n => carried.has(n) || (thingAt[n] || []).includes(t.where.key))) continue;
     const target = { address: t.where.address, label: t.where.label, key: t.where.key };
     const need = u.min * MIN;
-    const { winStart, winEnd } = taskWindow(t);
+    let { winStart, winEnd } = taskWindow(t);
+    // the same rules as at home: deadline, blocked until a time, only after a meal / task / event
+    if (t.due === key) winEnd = Math.min(winEnd, dueAt(t));
+    if (t.block?.kind === 'until' && (t.block.until || today) === key && t.block.untilTime) winStart = Math.max(winStart, U.at(key, t.block.untilTime));
+    if (t.afterRef?.must && t.afterRef.ref) {
+      const r = parseRef(t.afterRef.ref);
+      const ofTask = id => res.blocks.filter(b => b.type === 'task' && String(b.taskId).split('#')[0] === id);
+      let after = null;
+      if (r.kind === 'meal') { const m = res.blocks.filter(b => b.meal === r.id); if (m.length) after = Math.max(...m.map(b => b.end)); else if (d.meals[r.id]) after = -Infinity; }
+      else if (r.kind === 'ev') { const es = refEvents(r); if (es.length) after = Math.min(...es.map(e => effEnd[e.id] ?? e.end)); }
+      else if (r.kind === 'cat') { const ends = S.tasks.filter(x => x.cat === r.id && x.id !== t.id).map(x => ofTask(x.id)).filter(x => x.length).map(x => Math.max(...x.map(b => b.end))); if (ends.length) after = Math.min(...ends); }
+      else { const rt = S.tasks.find(x => x.id === r.id); const bs = ofTask(r.id); if (bs.length) after = Math.max(...bs.map(b => b.end)); else if (!rt || rt.done) after = -Infinity; }
+      if (after == null) { u.reason = `only after ${r.kind === 'meal' ? r.id : 'something'} that isn't planned today`; continue; }
+      winStart = Math.max(winStart, after);
+    }
+    if (winEnd - winStart < need) { u.reason = `not enough time for a trip to ${t.where.label} in its allowed time`; continue; }
     const inWin = (a, b) => a >= winStart && b <= winEnd;
     const userGo = d.legModes['errand-' + t.id], userBack = d.legModes['errand-back-' + t.id];
     progress(`Trip for ${t.title}…`);
@@ -511,7 +526,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
 
     // B) a round trip from where you are during free time (back to the event if it's still on)
     const taken = [...blocksFor(t.id), ...legs, ...res.blocks, ...errands];
-    const gaps = freeGaps(planStart, dayEnd, taken).filter(g => g.end - g.start >= need + 10 * MIN).slice(0, 4);
+    const gaps = freeGaps(planStart, dayEnd, taken).filter(g => g.end - g.start >= need + 10 * MIN && g.end > winStart + need && g.start < winEnd).slice(0, 4);
     for (const g of gaps) {
       const zone = zones.find(z => z.start <= g.start && g.start < z.end);
       const from = zone && placeObj.get(zone.place);

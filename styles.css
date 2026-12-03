@@ -407,3 +407,4 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .daymark.unblock { color: var(--meal); cursor: pointer; }
 .daymark.unblock span { color: var(--meal); }
 .daymark.unblock::after { background: color-mix(in srgb, var(--meal) 50%, transparent); height: 2px; border-radius: 1px; }
+.top .iconbtn.wk { margin-right: 14px; }

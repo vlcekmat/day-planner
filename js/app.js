@@ -62,8 +62,18 @@ const findTask = id => S.tasks.find(t => t.id === id);
 const plan = () => getDay(curDay).plan;
 const findBlock = id => plan()?.blocks.find(b => b.id === id);
 const findEv = id => getDay(curDay).events.find(e => e.id === id);
+// after a task changes, bring the plans up to date in the background (so deadline checks are never judged from old plans)
+let touchT;
+function refreshSoon(ms = 2000) { clearTimeout(touchT); touchT = setTimeout(refreshNow, ms); }
+function refreshNow() {
+  if (sheetOpen || planning || aheadP) return refreshSoon();
+  const p = S.days[curDay]?.plan;
+  if (curDay >= U.todayKey() && p && S.tasksAt && p.createdAt < S.tasksAt) replan({ ask: false, auto: true });
+  else planAhead();
+}
 const touch = () => {
-  dirty = true;
+  refreshSoon();
+  dirty = true; S.tasksAt = Date.now(); // plans made before this don't know about the change yet
   for (const [k, d] of Object.entries(S.days)) if (k > U.todayKey() && d.plan) d.plan.stale = true;
   save();
 };
@@ -94,7 +104,8 @@ function deadlineRisks() {
     let planned = 0, known = true;
     for (let k = today; k <= t.due; k = U.addDays(k, 1)) {
       const p = S.days[k]?.plan;
-      if (!p) { known = false; break; }
+      // only judge from plans made after the task last changed; older ones never had a chance to fit it
+      if (!p || p.stale || (S.tasksAt && p.createdAt < S.tasksAt)) { known = false; break; }
       for (const b of p.blocks) if (b.type === 'task' && b.taskId === t.id && !b.done && b.end > now && b.end <= dueAt) planned += (b.end - b.start) / MIN;
     }
     if (!known) continue; // not all days up to the deadline are planned yet
@@ -119,7 +130,7 @@ function planAhead() {
     for (let i = 0; i < n && !stopAhead; i++) {
       const k = U.addDays(today, i), d = getDay(k);
       if (d.plan && !d.plan.stale) continue;
-      if (i === 0) continue; // today is planned in the foreground
+      if (i === 0 && curDay === today) continue; // today is planned in the foreground
       try { d.plan = await buildPlan(k, () => {}); } catch (e) { console.error(e); }
       if (stopAhead) break;
       saveNow();
@@ -131,7 +142,8 @@ function planAhead() {
   aheadP.finally(() => {
     aheadP = null; stopAhead = false;
     if (aheadAgain) { aheadAgain = false; replan({ ask: false, auto: true }); }
-    else if (view === 'today' && !sheetOpen && !planning) render();
+    // redraw so warnings show up, but never while you're typing or in a sheet
+    else if (!sheetOpen && !planning && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) render();
   });
 }
 /** What changed for your tasks between two plans, in a few short lines. */
@@ -301,7 +313,7 @@ function renderWeek() {
   const H0 = 6, H1 = 24, pct = (k, t) => Math.max(0, Math.min(100, ((t - U.at(k, '00:00')) / 3600e3 - H0) / (H1 - H0) * 100));
   let h = `<header class="top"><button class="nav" data-act="week-toggle" aria-label="Back to the day">‹</button>
     <div class="ttl"><b>Week</b><small>${esc(short(today))} – ${esc(short(U.addDays(today, n - 1)))}</small></div>
-    <button class="pill" data-act="replan-all" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan all</button></header>`;
+    <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button></header>`;
   if (planning) h += `<div class="progress"><div class="bar"></div><span id="progress">${esc(planning)}</span></div>`;
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>${risks.map(({ t }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${esc(dueText(t))}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}</div>`;
   h += '<div class="week">';
@@ -337,7 +349,7 @@ function renderToday() {
     <button class="nav" data-act="day" data-n="-1" aria-label="Previous day">‹</button>
     <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
-    <button class="iconbtn" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
+    <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
     <button class="pill" data-act="replan" ${planning ? 'disabled' : ''}>${planning ? '<i class="spin">↻</i>' : '↻'} Replan</button>
   </header>`;
 
@@ -360,7 +372,7 @@ function renderToday() {
   if (d.planNote) h += `<div class="better note"><b>Your plan changed</b><ul>${d.planNote.lines.map(l => `<li>${esc(l)}</li>`).join('')}${d.planNote.more ? `<li>and ${d.planNote.more} more</li>` : ''}</ul><button data-act="note-ok">OK</button></div>`;
   const risks = deadlineRisks();
   if (risks.length) h += `<div class="alarm"><b>${risks.length === 1 ? 'A deadline will be missed' : risks.length + ' deadlines will be missed'}</b>
-    ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due /, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
+    ${risks.map(({ t, late, missing }) => `<div class="al"><span><b>${esc(t.title)}</b><small>${late ? 'deadline passed: ' + esc(U.dayLabel(t.due) + (t.dueTime ? ' ' + t.dueTime : '')) + ', ' + U.dur(missing) + ' left' : `${U.dur(missing)} doesn't fit before ${esc(dueText(t).replace(/^due (by )?/, ''))}`}</small></span><button data-act="edit-task" data-id="${t.id}">Open</button></div>`).join('')}
     ${tip('Free up time (skip or move something), make the task shorter, or move the deadline.')}</div>`;
   if (p.wake) h += `<div class="wake">Wake up at <b>${U.fmt(p.wake)}</b> · earlier than usual to get ready</div>`;
   if (p.bring?.length) h += `<div class="bring top">Bring ${esc(listJoin(p.bring))} with you today</div>`;
@@ -793,11 +805,12 @@ function windowText(t) {
 /** "due today 14:00", "overdue", "due Fri 5 Dec" */
 function dueText(t) {
   if (!t.due) return '';
-  const n = U.daysBetween(U.todayKey(), t.due), tm = t.dueTime ? ' ' + t.dueTime : '';
-  if (n < 0) return 'overdue';
-  if (n === 0) return 'due today' + tm;
-  if (n === 1) return 'due tomorrow' + tm;
-  return 'due ' + U.dayLabel(t.due) + tm;
+  // midnight is the end of the day before: "due Sat 00:00" reads as "by end of Fri"
+  const mid = t.dueTime === '00:00', key = mid ? U.addDays(t.due, -1) : t.due;
+  const n = U.daysBetween(U.todayKey(), key), tm = t.dueTime && !mid ? ' ' + t.dueTime : '';
+  if (n < 0 || (mid && n < 0)) return 'overdue';
+  const day = n === 0 ? 'today' : n === 1 ? 'tomorrow' : U.dayLabel(key);
+  return mid ? 'due by end of ' + day : 'due ' + day + tm;
 }
 const dueSoon = t => t.due && U.daysBetween(U.todayKey(), t.due) <= 3;
 /** How much of a task you'd do in one day (spread tasks: the daily share). */
@@ -1272,7 +1285,11 @@ const act = {
   },
   day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
-  replan() { replan(); },
+  replan() { // always the whole week: the day you're on first, the rest right after
+    for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
+    if (weekView || curDay < U.todayKey()) curDay = U.todayKey();
+    replan();
+  },
   'plan-now'() { view = 'today'; replan(); },
   onboarded() { S.settings.onboarded = true; save(); render(); },
   open({ id }) { const b = findBlock(id); if (b) openBlock(b); },
@@ -1482,11 +1499,6 @@ const act = {
     closeSheet(); touch(); save(); replan({ ask: false });
   },
   'mv-unpin'({ id }) { const t = findTask(id); delete t.pin; touch(); closeSheet(); replan({ ask: false }); },
-  'replan-all'() {
-    for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
-    if (weekView) { const k = U.todayKey(); if (curDay < k) curDay = k; }
-    replan({ ask: false }); toast('Replanning the whole week');
-  },
   'week-toggle'() { weekView = !weekView; scrollNow = !weekView; render(); window.scrollTo(0, 0); },
   'week-day'({ k }) { curDay = k; weekView = false; scrollNow = true; render(); refreshIfStale(); if (!getDay(k).plan && k >= U.todayKey()) replan(); },
   thabit({ id, v }) { const t = findTask(id); if (v) t.habit = t.habit || {}; else delete t.habit; touch(); refreshTaskEdit(t); },
