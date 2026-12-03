@@ -278,3 +278,6 @@ main section.tgroup { background: none; border: 0; padding: 0; margin: 0; box-sh
 .due { font-weight: 600; color: var(--muted); }
 .due.soon { color: var(--bad); }
 .times.due2 { grid-template-columns: 1.4fr 1fr; }
+/* "?" buttons must never take the full-width button styles */
+button.tip { display: inline-grid !important; width: 20px !important; height: 20px; margin: 0 0 0 4px !important; padding: 0 !important; border-radius: 50% !important; }
+.addbar button.tip { width: 28px !important; height: 28px; }
