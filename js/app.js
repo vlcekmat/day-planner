@@ -361,10 +361,11 @@ function renderWeek() {
 }
 function renderToday() {
   if (weekView) return renderWeek();
+  if (curDay < U.todayKey()) curDay = U.todayKey(); // past days aren't shown (e.g. the app stayed open overnight)
   const d = getDay(curDay), p = d.plan, now = Date.now(), isToday = curDay === U.todayKey();
   const st = S.settings;
   let h = `<header class="top">
-    <button class="nav" data-act="day" data-n="-1" aria-label="Previous day">‹</button>
+    <button class="nav" data-act="day" data-n="-1" aria-label="Previous day" ${curDay <= U.todayKey() ? 'disabled' : ''}>‹</button>
     <button class="ttl" data-act="goto-today"><b>${U.dayLabel(curDay)}</b><small>${U.dateLong(curDay)}</small></button>
     <button class="nav" data-act="day" data-n="1" aria-label="Next day">›</button>
     <button class="iconbtn wk" data-act="week-toggle" aria-label="Week overview">${WEEK_ICON}</button>
@@ -476,7 +477,9 @@ function blockRow(b, now, host = false) {
   // tasks take their category's colour
   const c = b.type === 'task' ? catOf(findTask(b.taskId) || {}) : null;
   const tint = c ? ` style="--task:${c.color};--task-bg:color-mix(in srgb, ${c.color} 16%, var(--panel));--fun:${c.color};--fun-bg:color-mix(in srgb, ${c.color} 16%, var(--panel))"` : '';
-  return `<div class="row ${b.type}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}"${tint} data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
+  const fe2 = b.type === 'event' ? findEv(b.ev) : null;
+  const fixed = (b.type === 'task' || b.type === 'meal') ? isFixed(b) : !!(fe2?.movedFrom || fe2?.edit?.start != null);
+  return `<div class="row ${b.type}${fixed ? ' fixed' : ''}${b.fun ? ' fun' : ''}${b.done ? ' done' : ''}${past ? ' past' : ''}${cur ? ' cur' : ''}${b.skip ? ' skipped' : ''}"${tint} data-act="open" data-id="${b.id}"${cur ? ' id="nowblk"' : ''}>
     <div class="tm"><b>${U.fmt(b.start)}</b><span>${U.fmt(b.end)}</span></div>
     <div class="card" style="min-height:${hgt}px"><div class="t">${esc(b.title)}</div><div class="s">${sub}</div></div>${chk}</div>`;
 }
@@ -939,15 +942,13 @@ function renderTasks() {
       .flatMap(t => { const ws = habitWhens(t); return (ws.length ? ws : ['']).map(w => ({ ...t, _w: w, _occ: ws.length > 1 ? w : undefined })); });
     const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
     main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t, t._occ)).length} of ${all.length} done today</small></div></header>
-      <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a habit" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip('<b>5m</b> time needed<br><b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekdays</b>, <b>weekend</b>, <b>after gym</b>')}</div>
+      <button class="addbig" data-act="wiz-new" data-k="habit"><b>+</b> Add a habit</button>
       ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => t._w === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
-    const ta = $('#newtask');
-    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
     return;
   }
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
 
-    <div class="addbar"><textarea id="newtask" rows="1" placeholder="Add a task" enterkeyhint="done"></textarea><button class="primary" data-act="addtask">Add</button>${tip(`<b>1h</b>, <b>45m</b> time needed (default ${S.settings.defaultTaskMin} min)<br><b>!</b> high priority<br><b>#work</b> category<br><b>@home</b>, <b>@laptop</b> place or thing needed<br><b>after 14</b>, <b>before 17:30</b>, <b>9-12</b> when<br><b>due fri</b>, <b>due 12.12 14:00</b> deadline<br><b>1h/day</b> or <b>spread</b> over several days<br><b>in the morning</b> / <b>afternoon</b> / <b>evening</b> (a preference)<br><b>habit</b>, <b>before bed</b>, <b>after waking</b>, <b>when home</b><br><b>weekend</b>, <b>weekdays</b>, <b>after gym</b>, <b>before work</b>, <b>during work</b><br>Paste a list, one task per line. Unfinished tasks roll over.`)}</div>
+    <button class="addbig" data-act="wiz-new" data-k="task"><b>+</b> Add a task</button>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
@@ -956,9 +957,6 @@ function renderTasks() {
     ${blocked.length ? section('Blocked', blocked) : ''}
     ${done.length ? `<details class="donebox"><summary>Done (${done.length})</summary><ul class="tasks done">${done.map(row).join('')}</ul><button data-act="clear-done">Clear done tasks</button></details>` : ''}
     ${dirty ? `<div class="sticky"><button class="primary" data-act="plan-now">Update ${U.dayLabel(curDay).toLowerCase()}'s plan</button></div>` : ''}`;
-  const ta = $('#newtask');
-  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); act.addtask(); } });
-  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; });
 }
 
 function durChips(id, cur) {
@@ -1030,6 +1028,125 @@ function prefText(t) {
   return out;
 }
 let editId = null;
+/* ---------- adding a task or habit: one question at a time ---------- */
+let wiz = null;
+const WZ_TASK = ['name', 'time', 'due', 'where', 'tod', 'prio', 'sum'];
+const WZ_HABIT = ['name', 'time', 'moment', 'ref', 'days', 'sum'];
+function wizStart(kind) { wiz = { kind, step: 0, id: null, ret: false, from: view, name: '' }; wizRender(); setTimeout(() => $('#wzname')?.focus(), 320); }
+const wizSteps = () => {
+  const t = wiz.id && findTask(wiz.id);
+  return (wiz.kind === 'task' ? WZ_TASK : WZ_HABIT).filter(k => k !== 'ref' || (t && habitWhens(t).some(w => ['after', 'before', 'at'].includes(w))));
+};
+function wizNext() {
+  if (wizSteps()[wiz.step] === 'name') {
+    const v = ($('#wzname')?.value || '').trim(); if (!v) return;
+    if (wiz.id) { findTask(wiz.id).title = v; touch(); }
+    else {
+      const lines = v.split(/\n+/).filter(x => x.trim());
+      const n = addTasks(v, { asHabit: wiz.kind === 'habit' });
+      if (!n) return;
+      if (lines.length > 1) { const hab = wiz.kind === 'habit'; wiz = null; closeSheet(); render(); return toast(`${n} ${hab ? 'habits' : 'tasks'} added`); }
+      wiz.id = S.tasks[S.tasks.length - 1].id;
+    }
+  }
+  const steps = wizSteps();
+  wiz.step = wiz.ret ? steps.indexOf('sum') : Math.min(wiz.step + 1, steps.length - 1);
+  if (wizSteps()[wiz.step] === 'sum') wiz.ret = false;
+  wizRender();
+}
+function wizBack() { if (wiz.step > 0) { wiz.step--; wiz.ret = false; wizRender(); } }
+function wizAnswer(k, v) {
+  const t = findTask(wiz.id); if (!t) return;
+  if (k === 'time') { if (v === 'other') return wizOther(); t.min = t.remaining = +v; }
+  else if (k === 'due') { if (v === 'pick') { wiz.pick = true; return wizRender(); } if (v) t.due = v; else { delete t.due; delete t.dueTime; } }
+  else if (k === 'where') { if (!v) delete t.where; else if (v === 'home') t.where = { key: 'home', label: 'Home' }; else { const pl = knownPlaces().find(x => x.key === v); if (pl) t.where = { key: pl.key, label: pl.label, address: pl.address }; } }
+  else if (k === 'tod') { t.pref ||= {}; if (v) t.pref.tod = [v]; else delete t.pref.tod; if (!Object.keys(t.pref).length) delete t.pref; }
+  else if (k === 'prio') setPri(t, v);
+  else if (k === 'moment') { // several moments are fine (e.g. brush teeth after waking and before bed)
+    const cur = habitWhens(t), when = !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v];
+    t.habit = { ...(t.habit || {}), when }; touch(); return wizRender();
+  }
+  else if (k === 'after' || k === 'before') { t.habit[k] = v; touch(); return wizRender(); }
+  else if (k === 'days') { if (v) t.days = v.split(',').map(Number); else delete t.days; }
+  touch(); wiz.pick = false; wizNext();
+}
+function wizOther() {
+  const el = $('#wzother'); if (el) { el.hidden = false; el.querySelector('input').focus(); }
+}
+function wizFinish(more) {
+  const t = findTask(wiz.id), from = wiz.from; wiz = null;
+  if (!t) return closeSheet();
+  touch();
+  if (more) return openTaskEdit(t);
+  closeSheet(); toast(`${t.habit ? 'Habit' : 'Task'} added`);
+  if (from === 'today') replan({ ask: false }); else render();
+}
+function wizRender() {
+  const steps = wizSteps(), key = steps[wiz.step], t = wiz.id && findTask(wiz.id), hab = wiz.kind === 'habit';
+  const kind = hab ? 'Habit' : 'Task';
+  const dots = `<div class="wzdots">${steps.map((_, i) => `<i class="${i === wiz.step ? 'on' : i < wiz.step ? 'done' : ''}"></i>`).join('')}</div>`;
+  const big = (k, opts, cur) => `<div class="wzlist">${opts.map(([v, l, sub]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" data-act="wz" data-k="${k}" data-v="${esc(String(v))}"><b>${esc(l)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+  const grid = (k, opts, cur) => `<div class="wzgrid">${opts.map(([v, l]) => `<button class="${String(cur ?? '') === String(v) ? 'on' : ''}" data-act="wz" data-k="${k}" data-v="${esc(String(v))}">${esc(l)}</button>`).join('')}</div>`;
+  let q = '', body = '', next = '';
+  if (key === 'name') {
+    q = hab ? 'What do you want to do regularly?' : 'What do you need to do?';
+    body = `<textarea id="wzname" rows="2" placeholder="${hab ? 'e.g. Stretch' : 'e.g. Call the bank'}" enterkeyhint="next">${esc(t?.title || '')}</textarea>`;
+    next = `<button class="primary" data-act="wz-next" data-needs="#wzname">Next</button>`;
+  } else if (key === 'time') {
+    q = 'How long does it take?';
+    const opts = hab ? [1, 2, 5, 10, 15, 20, 30, 45] : [5, 15, 30, 45, 60, 90, 120, 180];
+    body = grid('time', [...opts.map(m => [m, U.dur(m)]), ['other', opts.includes(t.min) ? 'Other' : U.dur(t.min)]], opts.includes(t.min) ? t.min : 'other')
+      + `<div class="addr" id="wzother" hidden><input type="text" id="wzmin" placeholder="e.g. 1h30 or 50" autocapitalize="off"><button data-act="wz-min" data-needs="#wzmin">Set</button></div>`;
+  } else if (key === 'due') {
+    q = 'Is there a deadline?';
+    const ds = [['', 'No deadline'], [U.todayKey(), 'Today'], [U.addDays(U.todayKey(), 1), 'Tomorrow'], [parseDay('fri'), 'Friday'], [parseDay('sun'), 'Sunday']]
+      .filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i);
+    const known = ds.some(([v]) => v === (t.due || ''));
+    body = grid('due', [...ds, ['pick', known ? 'Other date' : U.dayLabel(t.due)]], wiz.pick ? 'pick' : known ? (t.due || '') : 'pick')
+      + (wiz.pick ? `<div class="times due2"><label>Date<input type="date" id="tdue" data-id="${t.id}" value="${t.due || ''}"></label><label>By (optional)<input type="time" id="tduetime" data-id="${t.id}" value="${t.dueTime || ''}"></label></div>` : '');
+    if (wiz.pick) next = `<button class="primary" data-act="wz-next">Next</button>`;
+  } else if (key === 'where') {
+    q = 'Where can you do it?';
+    body = big('where', [['', 'Anywhere'], ['home', 'At home'], ...knownPlaces().slice(0, 5).map(pl => [pl.key, pl.label])], t.where?.key || '');
+  } else if (key === 'tod') {
+    q = 'When would you like to do it?';
+    body = big('tod', [['', 'Any time'], ['morning', 'Morning'], ['midday', 'Midday'], ['afternoon', 'Afternoon'], ['evening', 'Evening']], t.pref?.tod?.[0] || '');
+  } else if (key === 'prio') {
+    q = 'How important is it?';
+    body = big('prio', [['high', 'High', 'Planned first, as early as possible'], ['normal', 'Normal', ''], ['low', 'Low', 'Only when there is time left']], priOf(t));
+  } else if (key === 'moment') {
+    q = 'When does it happen?';
+    const ws = habitWhens(t);
+    body = `<p class="muted small">Pick one or more.</p><div class="wzgrid">${HABIT_WHEN.map(([v, l]) => `<button class="${v ? (ws.includes(v) ? 'on' : '') : (!ws.length ? 'on' : '')}" data-act="wz" data-k="moment" data-v="${v}">${esc(v === 'after' ? 'After something' : v === 'before' ? 'Before something' : l)}</button>`).join('')}</div>`;
+    next = `<button class="primary" data-act="wz-next">Next</button>`;
+  } else if (key === 'ref') {
+    q = 'Tell me more';
+    const ws = habitWhens(t);
+    body = (ws.includes('after') ? `<p class="lbl">After what?</p><select class="habref" data-id="${t.id}" data-k="after"><option value="">Choose…</option>${refOptions(t.habit.after, t.id, { cats: true })}</select>` : '')
+      + (ws.includes('before') ? `<p class="lbl">Before what?</p><select class="habref" data-id="${t.id}" data-k="before"><option value="">Choose…</option>${refOptions(t.habit.before, t.id, { cats: true })}</select>` : '')
+      + (ws.includes('at') ? `<div class="times due2"><label>At what time?<input type="time" id="thtime" data-id="${t.id}" value="${t.habit.at || ''}"></label></div>` : '');
+    next = `<button class="primary" data-act="wz-next">Next</button>`;
+  } else if (key === 'days') {
+    q = 'On which days?';
+    body = big('days', [['', 'Every day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']], [...(t.days || [])].sort().join());
+  } else if (key === 'sum') {
+    q = 'All set?';
+    const row = (k, l, v) => `<button class="wzrow" data-act="wz-go" data-s="${steps.indexOf(k)}"><span>${l}</span><b>${esc(v)}</b></button>`;
+    body = `<div class="wzsum">${row('name', kind, t.title)}${row('time', 'Takes', U.dur(t.min))}${hab
+      ? row('moment', 'When', habitText(t) || 'any time') + row('days', 'Days', daysText(t) || 'every day')
+      : row('due', 'Deadline', t.due ? dueText(t).replace(/^due /, '') : 'none') + row('where', 'Where', t.where?.label || 'anywhere') + row('tod', 'Prefer', t.pref?.tod?.[0] ? TOD.find(x => x[0] === t.pref.tod[0])[1].toLowerCase() : 'any time') + row('prio', 'Importance', PRI[priOf(t)])}</div>
+      <p class="muted small">Tap a line to change it.</p>`;
+    next = `<button class="primary" data-act="wz-done">Add ${kind.toLowerCase()}</button><button data-act="wz-done" data-more="1">More options…</button>`;
+  }
+  const skip = !next && key !== 'sum' ? `<button class="ghost" data-act="wz-next">${wiz.ret ? 'Keep as is' : 'Skip'}</button>` : '';
+  openSheet(`<div class="wiz"><div class="wzhead">${wiz.step > 0 && key !== 'sum' ? '<button class="wzback" data-act="wz-back" aria-label="Back">‹</button>' : '<span></span>'}<p class="kind">New ${kind.toLowerCase()}</p>${dots}</div>
+    <h3 class="wzq">${q}</h3>${body}<div class="wzfoot">${next}${skip}</div></div>`);
+  const ta = $('#wzname');
+  if (ta) ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); wizNext(); } });
+  const mi = $('#wzmin');
+  if (mi) mi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const m = parseDur(mi.value); if (m) wizAnswer('time', m); } });
+}
+
 function openTaskEdit(t) {
   if (editId !== t.id) { editOpen.clear(); editId = t.id; }
   const w = t.where, pr = priOf(t), id = t.id, hab = !!t.habit;
@@ -1306,7 +1423,7 @@ const act = {
     view = v; render(); window.scrollTo(0, 0);
     if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) replan(); else refreshIfStale(); }
   },
-  day({ n }) { curDay = U.addDays(curDay, +n); scrollNow = true; render(); refreshIfStale(); },
+  day({ n }) { curDay = U.addDays(curDay, +n); if (curDay < U.todayKey()) curDay = U.todayKey(); scrollNow = true; render(); refreshIfStale(); },
   'goto-today'() { curDay = U.todayKey(); scrollNow = true; render(); },
   replan() { // always the whole week: the day you're on first, the rest right after
     for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
@@ -1489,7 +1606,7 @@ const act = {
     el.remove(); $('#cdur').focus();
   },
   'fun-skip'() { getDay(curDay).noFun = true; closeSheet(); save(); replan({ ask: false }); },
-  'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); setTimeout(() => $('#newtask')?.focus(), 50); },
+  'fun-add'() { closeSheet(); taskView().filter = 'fun'; view = 'tasks'; render(); wizStart('task'); },
   'meal-where'({ k, p }) {
     const c = S.settings.meals[k]; mealOpen = k;
     if (!p) { delete c.where; delete c.whereMust; }
@@ -1636,13 +1753,19 @@ const act = {
     } catch { toast('Clipboard not available — allow paste when asked'); }
   },
   fab() {
-    openSheet(`<h3>Quick add</h3>
-      <textarea id="qtask" rows="2" placeholder="Task… e.g. “Call mum 15m” — or paste a list"></textarea>
-      <button class="primary" data-act="addtask">Add task & replan</button>
-      <button data-act="add-event">Add an event instead</button>
-      <button data-act="move">Change location (planner only)</button>`);
-    setTimeout(() => $('#qtask')?.focus(), 300);
+    openSheet(`<h3>Add</h3><div class="wzlist">
+      <button data-act="wiz-new" data-k="task"><b>Task</b><small>Something to get done</small></button>
+      <button data-act="wiz-new" data-k="habit"><b>Habit</b><small>Something you do regularly</small></button>
+      <button data-act="add-event"><b>Event</b><small>Something at a fixed time</small></button>
+      <button data-act="move"><b>Change of location</b><small>Where you'll be from a certain time</small></button></div>`);
   },
+  'wiz-new'({ k }) { wizStart(k); },
+  wz({ k, v }) { wizAnswer(k, v); },
+  'wz-next'() { wizNext(); },
+  'wz-min'() { const m = parseDur($('#wzmin')?.value || ''); if (m) wizAnswer('time', m); else toast('Try e.g. 1h30 or 50'); },
+  'wz-back'() { wizBack(); },
+  'wz-go'({ s: st }) { wiz.ret = true; wiz.step = +st; wizRender(); },
+  'wz-done'({ more }) { wizFinish(!!more); },
   copy({ v }) { navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Copy failed — select the text manually')); },
   // settings
   twhere({ id, k, l, a }) { const t = findTask(id); if (k) t.where = { key: k, label: l, ...(a ? { address: a } : {}) }; else delete t.where; touch(); refreshTaskEdit(t); },
@@ -1874,7 +1997,7 @@ function onBind(e) {
   if (el.classList?.contains('habref')) {
     if (e.type !== 'change') return;
     const t = findTask(el.dataset.id); if (!t?.habit) return;
-    t.habit[el.dataset.k] = el.value || undefined; touch(); refreshTaskEdit(t); return;
+    t.habit[el.dataset.k] = el.value || undefined; touch(); wiz ? wizRender() : refreshTaskEdit(t); return;
   }
   if (el.id === 'thtime') {
     if (e.type !== 'change') return;
