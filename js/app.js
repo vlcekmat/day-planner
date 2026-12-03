@@ -317,7 +317,7 @@ function render() {
   const n = S.tasks.filter(t => !t.done && !t.habit).length;
   $('#tabs').innerHTML = [['today', ICONS.today, 'Plan'], ['tasks', ICONS.tasks, 'Tasks'], ['habits', ICONS.habits, 'Habits'], ['items', ICONS.items, 'Items'], ['settings', ICONS.settings, 'Settings']]
     .map(([v, i, l]) => `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${l}${v === 'tasks' && n ? `<em>${n}</em>` : ''}</button>`).join('');
-  $('#fab').hidden = view !== 'today';
+  $('#fab').hidden = view === 'settings' || (view === 'today' && weekView);
   if (view === 'today') renderToday(); else if (view === 'tasks' || view === 'habits') renderTasks(); else if (view === 'items') renderItems(); else renderSettings();
 }
 
@@ -553,7 +553,7 @@ function questionCard(q, i, d) {
 function welcomeCard() {
   return `<div class="welcome"><h3>Welcome! Quick setup</h3>
     <label>1. Your home address<input type="text" data-bind="settings.home" value="${esc(S.settings.home)}" placeholder="Street, city" autocomplete="street-address"></label>
-    <p>2. Connect your Apple Calendar (one-time setup) in <a href="#" data-act="tab" data-v="settings">Settings</a>.</p>
+    <p>2. Connect your Apple Calendar (one-time setup) in <a href="#" data-act="set-open" data-k="cal">Settings</a>.</p>
     <p>3. Optional: add a Google Maps key in Settings for live traffic & transit times (otherwise rough estimates).</p>
     <p>4. Add your tasks in the <a href="#" data-act="tab" data-v="tasks">Tasks</a> tab, then tap <b>Plan my day</b>.</p>
     <button class="primary" data-act="onboarded">Got it</button></div>`;
@@ -942,13 +942,11 @@ function renderTasks() {
       .flatMap(t => { const ws = habitWhens(t); return (ws.length ? ws : ['']).map(w => ({ ...t, _w: w, _occ: ws.length > 1 ? w : undefined })); });
     const groups = [['wake', 'After waking up'], ['', 'During the day'], ['after', 'After a task'], ['home', 'Arriving home'], ['bed', 'Before bed']];
     main.innerHTML = `<header class="top"><div class="ttl left"><b>Habits</b><small>${all.filter(t => doneToday(t, t._occ)).length} of ${all.length} done today</small></div></header>
-      <button class="addbig" data-act="wiz-new" data-k="habit"><b>+</b> Add a habit</button>
       ${all.length ? groups.map(([w, l]) => { const g = all.filter(t => t._w === w); return g.length ? `<section class="tgroup"><h4>${l}<small>${g.length}</small></h4><ul class="tasks">${g.map(row).join('')}</ul></section>` : ''; }).join('') : '<div class="empty">No habits yet.</div>'}`;
     return;
   }
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Tasks</b><small>${active.length} to do · ${U.dur(total)}</small></div></header>
 
-    <button class="addbig" data-act="wiz-new" data-k="task"><b>+</b> Add a task</button>
 
     <div class="filters">${fchips.map(([id, name, n, color]) => `<button class="${tv.filter === id ? 'on' : ''}" data-act="tfilter" data-v="${id}">${color ? `<i class="dot" style="background:${color}"></i>` : ''}${esc(name)}<small>${n}</small></button>`).join('')}</div>
     <div class="seg">${[['cat', 'Category'], ['prio', 'Priority'], ['list', 'My order']].map(([v, l]) => `<button class="${tv.group === v ? 'on' : ''}" data-act="tgroup" data-v="${v}">${l}</button>`).join('')}</div>
@@ -1273,10 +1271,7 @@ function renderItems() {
       <div class="ib"><b>${esc(th.name || 'Unnamed')}</b><span class="tags">${tags.join('')}</span>${use ? `<small>For ${use}</small>` : ''}</div></li>`;
   };
   main.innerHTML = `<header class="top"><div class="ttl left"><b>Items</b><small>${things.length} item${things.length === 1 ? '' : 's'}</small></div></header>
-    <div class="addbar"><input type="text" id="newitem" placeholder="Add an item, e.g. Camera" enterkeyhint="done"><button class="primary" data-act="item-add">Add</button>${tip('Items your tasks or events need. By default an item is at home and you can take it with you; the plan reminds you to bring it. Items kept somewhere else (e.g. the office printer) are only available there.')}</div>
     ${things.length ? `<ul class="items">${things.map(card).join('')}</ul>` : '<div class="empty">No items yet.</div>'}`;
-  const inp = $('#newitem');
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act['item-add'](); } });
 }
 function openItem(i) {
   const th = S.settings.things[i]; if (!th) return;
@@ -1314,15 +1309,39 @@ function mealMore(k, c) {
 let mealOpen = null;
 
 // ───────────────────────── settings ─────────────────────────
+let setPage = null;
+const SET_PAGES = [
+  ['cal', 'Apple Calendar'], ['travel', 'Home and travel'], ['day', 'Your day'], ['breaks', 'Breaks and tasks'],
+  ['fun', 'Time for yourself'], ['meals', 'Meals'], ['places', 'Remembered places'], ['data', 'Backup'], ['app', 'About the app'],
+];
+function setSummary(k) {
+  const st = S.settings;
+  if (k === 'cal') return !hasFeeds() ? 'Not connected' : S.sync?.error ? 'Sync problem' : `${st.icalFeeds.length} calendar${st.icalFeeds.length === 1 ? '' : 's'}${S.sync?.at ? ' · synced ' + new Date(S.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}`;
+  if (k === 'travel') return [st.home ? st.home.split(',')[0] : 'No home address', st.hasCar !== false ? 'car' : 'no car', st.apiKey ? 'live traffic' : ''].filter(Boolean).join(' · ');
+  if (k === 'day') return `${st.dayStart}–${st.dayEnd} · get ready ${st.prepMin} min`;
+  if (k === 'breaks') return `${st.breakMin} min between tasks · default task ${st.defaultTaskMin} min`;
+  if (k === 'fun') return +st.funMin ? `${U.dur(+st.funMin)} from ${st.funFrom}` : 'Off';
+  if (k === 'meals') return MEALS.filter(m => st.meals[m.k]?.on).map(m => m.name).join(', ') || 'None';
+  if (k === 'places') { const n = Object.keys(S.places).length; return n ? `${n} remembered` : 'None yet'; }
+  if (k === 'data') return 'Export or restore';
+  if (k === 'app') return 'Version ' + VERSION;
+  return '';
+}
 function renderSettings() {
   const st = S.settings;
   const url = location.origin + location.pathname;
   const bind = (path, val, attrs = '') => `data-bind="${path}" value="${esc(val)}" ${attrs}`;
   const places = [...Object.entries(S.places), ...Object.entries(S.placeOptions || {}).filter(([, l]) => l.length)
     .map(([k, l]) => [k, l.length === 1 ? l[0] : { type: 'multi', label: l.map(placeLabel).join(' / ') }])];
-  main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Everything saves automatically</small></div></header>
-
-  <section><h4>Apple Calendar</h4>
+  if (!setPage) {
+    const warn = k => (k === 'cal' && S.sync?.error) || (k === 'travel' && !st.home);
+    main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Changes save automatically</small></div></header>
+      <div class="setmenu">${[SET_PAGES.slice(0, 2), SET_PAGES.slice(2, 6), SET_PAGES.slice(6)].map(g => `<div class="setgrp">${g.map(([k, l]) =>
+        `<button class="setrow" data-act="set-page" data-k="${k}"><span><b>${l}</b><small class="${warn(k) ? 'bad' : ''}">${esc(setSummary(k))}</small></span><i>›</i></button>`).join('')}</div>`).join('')}</div>`;
+    return;
+  }
+  const pages = {
+    cal: `
     <p class="small ${S.sync?.error ? 'bad' : 'muted'}">${!hasFeeds() ? 'Not connected yet.' : S.sync?.error ? 'Last sync problem: ' + esc(S.sync.error) : S.sync?.at ? `Synced ${new Date(S.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${S.sync.count} event${S.sync.count === 1 ? '' : 's'} today` : 'Not synced yet.'}</p>
     <details ${hasFeeds() ? '' : 'open'}><summary>Set up (one time, about 5 minutes)</summary>
     <ol class="steps">
@@ -1342,16 +1361,16 @@ function renderSettings() {
       <button data-act="add-event">+ Add an event manually</button>
       <button data-act="clip">Import events from clipboard</button>
     </details>
-  </section>
-
-  <section><h4>Travel</h4>
+  `,
+    travel: `
     <label>Home address<input type="text" ${bind('settings.home', st.home)} placeholder="Street, city" autocomplete="street-address"></label>
     <label class="tog">Start from my current GPS location when replanning<input type="checkbox" data-bind="settings.useGps" ${st.useGps ? 'checked' : ''}></label>
     <label class="tog">I have a car available<input type="checkbox" data-bind="settings.hasCar" ${st.hasCar !== false ? 'checked' : ''}></label>
     <label>Preferred way to travel<select data-bind="settings.mode">${Object.entries(MODE_LABEL).filter(([k]) => k !== 'walk' && k !== 'bike').map(([k, l]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label>Arrive early by (min)<input type="number" inputmode="numeric" ${bind('settings.buffer', st.buffer)}></label>
     <label class="tog">Plan the trip back home at the end of the day<input type="checkbox" data-bind="settings.returnHome" ${st.returnHome ? 'checked' : ''}></label>
-    <p class="lbl">Transfer points ${tip('E.g. the train station or P+R where you park and continue by public transport.')}</p>
+    
+    <details class="adv"><summary>Advanced</summary><p class="lbl">Transfer points ${tip('E.g. the train station or P+R where you park and continue by public transport.')}</p>
     ${st.prSpots.map((s, i) => `<div class="pr"><input type="text" ${bind(`settings.prSpots.${i}.name`, s.name)} placeholder="Name"><input type="text" ${bind(`settings.prSpots.${i}.address`, s.address)} placeholder="Address"><button class="mini danger" data-act="pr-del" data-i="${i}">✕</button></div>`).join('')}
     <button class="mini" data-act="pr-add">+ Add transfer point</button>
     <label>Google Maps API key ${tip('Stored only on this phone.')}<input type="password" ${bind('settings.apiKey', st.apiKey)} placeholder="AIza…" autocomplete="off"></label>
@@ -1362,38 +1381,52 @@ function renderSettings() {
       <li>Credentials → Create credentials → <b>API key</b>.</li>
       <li>Edit the key → Application restrictions: <b>Websites</b> → add <code>${esc(location.origin)}/*</code>. API restrictions: <b>Routes API</b> only.</li>
       <li>Paste it above. It gives live traffic for car trips and real timetables for public transport.</li></ol></details>
-  </section>
-
-  <section><h4>Day</h4>
-    <div class="two"><label>Usually wake up<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Bedtime<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
-    <div class="two"><label>Get ready before leaving home (min) ${tip("Kept free before your first trip of the day. If you have to leave early, the plan tells you when to wake up. Breakfast can happen in it.")}<input type="number" inputmode="numeric" ${bind('settings.prepMin', st.prepMin)}></label><label>Plan ahead (days)<input type="number" inputmode="numeric" ${bind('settings.planDays', st.planDays)}></label></div>
-    <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
+  </details>`,
+    day: `<div class="two"><label>Usually wake up<input type="time" ${bind('settings.dayStart', st.dayStart)}></label><label>Bedtime<input type="time" ${bind('settings.dayEnd', st.dayEnd)}></label></div>
+    <div class="two"><label>Get ready before leaving home (min) ${tip("Kept free before your first trip of the day. If you have to leave early, the plan tells you when to wake up. Breakfast can happen in it.")}<input type="number" inputmode="numeric" ${bind('settings.prepMin', st.prepMin)}></label><label>Plan ahead (days)<input type="number" inputmode="numeric" ${bind('settings.planDays', st.planDays)}></label></div>`,
+    breaks: `    <div class="two"><label>Break between tasks (min)<input type="number" inputmode="numeric" ${bind('settings.breakMin', st.breakMin)}></label><label>Default task length (min)<input type="number" inputmode="numeric" ${bind('settings.defaultTaskMin', st.defaultTaskMin)}></label></div>
     <div class="two"><label>Break during a task every (min)<input type="number" inputmode="numeric" ${bind('settings.focusMin', st.focusMin)}></label><label>Break length (min)<input type="number" inputmode="numeric" ${bind('settings.pauseMin', st.pauseMin)}></label></div>
-    <div class="two"><label>Time for yourself per day (min) ${tip('If your task list has less fun than this, the planner keeps some evening time free for something you enjoy. 0 turns it off.')}<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>
-    <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>
-  </section>
-
-  <section><h4>Meals</h4>
+    <label class="tog">Split long tasks (45 min+) into chunks when needed<input type="checkbox" data-bind="settings.split" ${st.split ? 'checked' : ''}></label>`,
+    fun: `<p class="muted small">If your task list has less fun than this, the planner keeps some time free for something you enjoy. 0 turns it off.</p>
+        <div class="two"><label>Time for yourself per day (min)<input type="number" inputmode="numeric" ${bind('settings.funMin', st.funMin)}></label><label>From<input type="time" ${bind('settings.funFrom', st.funFrom)}></label></div>`,
+    meals: `
     ${MEALS.map(m => { const c = st.meals[m.k]; return `<div class="meal">
       <label class="tog"><b>${m.name}</b><input type="checkbox" data-bind="settings.meals.${m.k}.on" ${c.on ? 'checked' : ''}></label>
       <div class="four"><label>Earliest<input type="time" ${bind(`settings.meals.${m.k}.from`, c.from)}></label><label>Ideal<input type="time" ${bind(`settings.meals.${m.k}.at`, c.at)}></label><label>Latest<input type="time" ${bind(`settings.meals.${m.k}.to`, c.to)}></label><label>Min<input type="number" inputmode="numeric" ${bind(`settings.meals.${m.k}.dur`, c.dur)}></label></div>${mealMore(m.k, c)}</div>`; }).join('')}
-  </section>
-
-  <section><h4>Remembered places</h4>
+  `,
+    places: `
     ${places.length ? places.map(([k, p]) => `<div class="place"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
-  </section>
-
-  <section><h4>Data ${tip('Saved on this phone automatically. Export a backup now and then.')}</h4>
+  `,
+    data: `
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
     <button class="danger" data-act="reset">${resetArmed ? 'Tap again to erase everything' : 'Erase all data'}</button>
-  </section>
-
-  <section><h4>App</h4>
-    <p class="small">Version <b>${VERSION}</b> · <span id="latest" class="muted">checking for updates…</span></p>
-    <button data-act="update">Reload latest version</button>
-  </section>`;
-  latestVersion().then(v => { const el = $('#latest'); if (el) el.textContent = !v ? 'offline, can\'t check' : v === VERSION ? 'up to date' : `version ${v} is available`; });
-  $('#importfile').addEventListener('change', async e => {
+  `,
+    app: `
+    <p class="small ${S.sync?.error ? 'bad' : 'muted'}">${!hasFeeds() ? 'Not connected yet.' : S.sync?.error ? 'Last sync problem: ' + esc(S.sync.error) : S.sync?.at ? `Synced ${new Date(S.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${S.sync.count} event${S.sync.count === 1 ? '' : 's'} today` : 'Not synced yet.'}</p>
+    <details ${hasFeeds() ? '' : 'open'}><summary>Set up (one time, about 5 minutes)</summary>
+    <ol class="steps">
+      <li><b>Create your relay</b> (lets this app read your calendar link). Go to <a href="https://dash.cloudflare.com/sign-up/workers-and-pages" target="_blank" rel="noopener">Cloudflare</a> and sign up for free. Open <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Create Worker</b>, name it e.g. <code>calendar-relay</code> → <b>Deploy</b>. Then <b>Edit code</b>, replace everything with the code below and press <b>Deploy</b> again.
+        <button class="mini" data-act="copy" data-v="${esc(workerCode(location.origin))}">Copy relay code</button>
+        <details><summary>Show code</summary><pre class="code">${esc(workerCode(location.origin))}</pre></details></li>
+      <li>Paste the worker's address (looks like <code>https://calendar-relay.yourname.workers.dev</code>):
+        <input type="text" ${bind('settings.relay', st.relay)} placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off"></li>
+      <li>On your iPhone open the <b>Calendar</b> app → <b>Calendars</b> → tap <b>(i)</b> next to a calendar → turn on <b>Public Calendar</b> → <b>Share Link…</b> → <b>Copy</b>. Paste it below. Repeat for every calendar you want planned.</li>
+    </ol>
+</details>
+    <p class="lbl">Calendar links ${tip('Only iCloud calendars can be shared this way (not “On My iPhone” ones). Anyone who has a public link can see that calendar, so keep the links to yourself; they are stored only on this phone.')}</p>
+    ${(st.icalFeeds || []).map((f, i) => `<div class="pr"><input type="text" ${bind(`settings.icalFeeds.${i}.name`, f.name)} placeholder="Name"><input type="text" ${bind(`settings.icalFeeds.${i}.url`, f.url)} placeholder="webcal://p…-caldav.icloud.com/published/…" autocapitalize="off"><button class="mini danger" data-act="feed-del" data-i="${i}">✕</button></div>`).join('')}
+    <button class="mini" data-act="feed-add">+ Add calendar link</button>
+    <button data-act="sync-now">Sync now</button>
+    <details><summary>Other ways to add events</summary>
+      <button data-act="add-event">+ Add an event manually</button>
+      <button data-act="clip">Import events from clipboard</button>
+    </details>
+  `,
+  };
+  main.innerHTML = `<header class="top"><button class="nav" data-act="set-page" data-k="" aria-label="Back to settings">‹</button><div class="ttl left"><b>${SET_PAGES.find(x => x[0] === setPage)[1]}</b></div></header>
+    <section class="setpage">${pages[setPage]}</section>`;
+  if (setPage === 'app') latestVersion().then(v => { const el = $('#latest'); if (el) el.textContent = !v ? 'offline, can\'t check' : v === VERSION ? 'up to date' : `version ${v} is available`; });
+  $('#importfile')?.addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try { replaceAll(JSON.parse(await f.text())); toast('Backup restored'); render(); } catch { toast('That file is not a valid backup'); }
   });
@@ -1420,6 +1453,7 @@ function openAddEvent() {
 // ───────────────────────── actions ─────────────────────────
 const act = {
   tab({ v }) {
+    if (v === 'settings') setPage = null;
     view = v; render(); window.scrollTo(0, 0);
     if (v === 'today') { scrollNow = true; if (dirty && getDay(curDay).plan) replan(); else refreshIfStale(); }
   },
@@ -1753,6 +1787,15 @@ const act = {
     } catch { toast('Clipboard not available — allow paste when asked'); }
   },
   fab() {
+    if (view === 'tasks') return wizStart('task');
+    if (view === 'habits') return wizStart('habit');
+    if (view === 'items') {
+      openSheet(`<p class="kind">New item</p><h3 class="wzq">What is it?</h3><input type="text" id="newitem" class="bigin" placeholder="e.g. Camera" enterkeyhint="done">
+        <p class="muted small">${tip('Items your tasks or events need. By default an item is at home and you can take it with you; the plan reminds you to bring it. Items kept somewhere else (e.g. the office printer) are only available there.')} At home and portable unless you change it.</p>
+        <button class="primary" data-act="item-add" data-needs="#newitem">Add item</button>`);
+      $('#newitem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act['item-add'](); } });
+      return setTimeout(() => $('#newitem')?.focus(), 300);
+    }
     openSheet(`<h3>Add</h3><div class="wzlist">
       <button data-act="wiz-new" data-k="task"><b>Task</b><small>Something to get done</small></button>
       <button data-act="wiz-new" data-k="habit"><b>Habit</b><small>Something you do regularly</small></button>
@@ -1795,8 +1838,10 @@ const act = {
     const name = $('#newitem')?.value.trim(); if (!name) return;
     const id = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
     if (!S.settings.things.some(x => x.id === id)) S.settings.things.push({ id, name, usually: false });
-    save(); render(); $('#newitem')?.focus();
+    save(); render(); openItem(S.settings.things.findIndex(x => x.id === id));
   },
+  'set-open'({ k }) { view = 'settings'; setPage = k; render(); window.scrollTo(0, 0); },
+  'set-page'({ k }) { setPage = k || null; render(); window.scrollTo(0, 0); },
   'item-edit'({ i }) { openItem(+i); },
   'item-done'() { closeSheet(); render(); },
   'item-at'({ i, k }) {

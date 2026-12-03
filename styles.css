@@ -453,3 +453,18 @@ button, #tabs, .chips, .seg, .tm, .row .card, .daymark, .span-end { -webkit-user
 .wzrow b { text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .wiz #wzother { margin-top: 10px; }
 .wiz [hidden] { display: none !important; }
+/* settings: a calm list of pages */
+.setmenu { display: flex; flex-direction: column; gap: 18px; margin-top: 6px; }
+.setgrp { display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+.setrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 14px 16px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; min-height: 62px; }
+.setrow:last-child { border-bottom: 0; }
+.setrow span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.setrow b { font-size: 16px; font-weight: 600; }
+.setrow small { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setrow small.bad { color: var(--bad, #e5484d); }
+.setrow i { font-style: normal; color: var(--muted); font-size: 22px; }
+.setpage { display: flex; flex-direction: column; gap: 10px; }
+.setpage > label, .setpage .two, .setpage .meal { margin: 0; }
+details.adv { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.adv > summary { color: var(--muted); font-weight: 600; }
+.bigin { width: 100%; font-size: 20px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); margin-bottom: 10px; }
