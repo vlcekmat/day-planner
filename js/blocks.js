@@ -4,6 +4,7 @@ import { S, getDay } from './store.js';
 import * as U from './util.js';
 import { freeGaps } from './planner.js';
 import { findTask } from './actions.js';
+import { legPref, titleKey, eventRule } from './plan.js';
 
 const MIN = U.MIN;
 
@@ -109,3 +110,61 @@ export function resetEvent(key, id) {
   const e = getDay(key).events.find(x => x.id === id); if (!e?.orig) return;
   Object.assign(e, e.orig); delete e.edit; delete e.orig;
 }
+
+// ── Trips: how to get there ──
+
+/** Change how one trip of a day is made ({ mode, via, vehicles }); empty means your default way. */
+export function setLegPref(key, leg, patch) {
+  const d = getDay(key);
+  const next = { ...legPref(d.legModes[leg]), ...patch };
+  if (!next.mode && !next.vehicles?.length) delete d.legModes[leg]; else d.legModes[leg] = next;
+}
+/** Public transport: use only these kinds (bus, train...). '' = any. */
+export function toggleVehicle(key, leg, v) {
+  const cur = legPref(getDay(key).legModes[leg]).vehicles || [];
+  setLegPref(key, leg, { vehicles: !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] });
+}
+/** Drive to a station or P+R, then public transport. remember: save it as a transfer point. */
+export function viaPoint(key, leg, address, remember) {
+  const a = address.trim(); if (!a) return false;
+  const via = { name: a.split(',')[0], address: a };
+  if (remember && !S.settings.prSpots.some(p => U.norm(p.address) === U.norm(a))) S.settings.prSpots.push(via);
+  setLegPref(key, leg, { mode: 'pr', via });
+  return true;
+}
+/** Extra time before an event ("just to be sure"); changing it changes the "every time" rule too. */
+export function setPillow(key, evId, m) {
+  const e = getDay(key).events.find(x => x.id === evId); if (!e) return;
+  const r = S.eventRules?.[titleKey(e)];
+  if (r?.pillow != null && r.pillow !== +m) { if (+m) r.pillow = +m; else delete r.pillow; }
+  if (+m === (r?.pillow ?? 0)) delete e.pillow; else e.pillow = +m;
+}
+export function pillowOf(e) { const rule = S.eventRules?.[titleKey(e)]?.pillow; return { cur: e.pillow ?? rule ?? 0, rule: rule ?? null }; }
+/** The same extra time every time for events with this name (or not any more). */
+export function togglePillowAll(key, evId) {
+  const e = getDay(key).events.find(x => x.id === evId); if (!e) return;
+  const r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), cur = e.pillow ?? r.pillow ?? 0;
+  if (r.pillow === cur) { delete r.pillow; e.pillow = cur; } else { r.pillow = cur; delete e.pillow; }
+}
+
+// ── Events: what to bring, what else can happen during them ──
+export const eventBring = e => S.eventRules?.[titleKey(e)]?.bring || [];
+export function toggleEventBring(e, thingId) {
+  const r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), l = r.bring || [];
+  r.bring = l.includes(thingId) ? l.filter(x => x !== thingId) : [...l, thingId];
+  if (!r.bring.length) delete r.bring;
+}
+/** A new item to bring to every event with this name. */
+export function addEventBring(e, name) {
+  name = name.trim(); if (!name) return;
+  const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+  if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
+  const r = ((S.eventRules ||= {})[titleKey(e)] ||= {});
+  if (!(r.bring ||= []).includes(tid)) r.bring.push(tid);
+}
+/** "During this event I can also eat meals / do tasks" (remembered for the event's name). */
+export function toggleEventRule(e, rule) {
+  const rules = ((S.eventRules ||= {})[titleKey(e)] ||= {});
+  rules[rule] = !eventRule(e)[rule]; delete e[rule === 'meals' ? 'mealsOk' : 'tasksOk'];
+}
+export function deleteEvent(key, id) { const d = getDay(key); d.events = d.events.filter(e => e.id !== id); }

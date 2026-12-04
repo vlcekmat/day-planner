@@ -10,7 +10,7 @@ import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 import { setPath, addMeal, deleteMeal } from './settings.js';
-import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock } from './blocks.js';
+import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays } from './week.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
@@ -1488,23 +1488,16 @@ const act = {
   'skip-meal'({ k }) { getDay(curDay).meals[k] = 'skipped'; closeSheet(); save(); replan({ ask: false }); },
   'opt-del'({ id, i }) { const e = findEv(id); removeTitleOption(e, +i); save(); openBlock(findBlock('ev-' + id)); dirty = true; },
   'ev-bring'({ id, th }) {
-    const e = findEv(id), r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), l = r.bring || [];
-    r.bring = l.includes(th) ? l.filter(x => x !== th) : [...l, th];
-    if (!r.bring.length) delete r.bring;
+    toggleEventBring(findEv(id), th);
     dirty = true; save(); refreshSheet(() => openBlock(findBlock('ev-' + id)));
   },
   'ev-bring-new'({ id }) {
     const name = $('#evthing').value.trim(); if (!name) return;
-    const tid = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
-    if (!S.settings.things.some(x => x.id === tid)) S.settings.things.push({ id: tid, name, usually: false });
-    const r = ((S.eventRules ||= {})[titleKey(findEv(id))] ||= {});
-    if (!(r.bring ||= []).includes(tid)) r.bring.push(tid);
+    addEventBring(findEv(id), name);
     dirty = true; save(); refreshSheet(() => openBlock(findBlock('ev-' + id)));
   },
   'ev-rule'({ id, r }) {
-    const e = findEv(id), rules = ((S.eventRules ||= {})[titleKey(e)] ||= {});
-    const on = !eventRule(e)[r];
-    rules[r] = on; delete e[r === 'meals' ? 'mealsOk' : 'tasksOk'];
+    toggleEventRule(findEv(id), r);
     closeSheet(); save(); replan({ ask: false });
   },
   'ev-finish'({ id }) {
@@ -1535,15 +1528,10 @@ const act = {
   'ev-del'({ id }) { const d = getDay(curDay); d.events = d.events.filter(e => e.id !== id); closeSheet(); save(); replan({ ask: false }); },
   'pick-opt'({ id, i }) { const b = findBlock(id), o = b.options[+i]; setLegPref(b.leg, { mode: o.mode, via: o.via || null }); },
   'pick-mode'({ leg, m }) { m ? setLegPref(leg, { mode: m, via: null }) : setLegPref(leg, { mode: null, via: null, vehicles: [] }); },
-  veh({ leg, v }) {
-    const cur = legPref(getDay(curDay).legModes[leg]).vehicles || [];
-    setLegPref(leg, { vehicles: !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] });
-  },
+  veh({ leg, v }) { toggleVehicle(curDay, leg, v); closeSheet(); save(); replan({ ask: false }); },
   'via-new'({ leg }) {
-    const a = $('#via-addr').value.trim(); if (!a) return toast('Type a station or address first');
-    const via = { name: a.split(',')[0], address: a };
-    if ($('#via-rem')?.checked && !S.settings.prSpots.some(p => U.norm(p.address) === U.norm(a))) S.settings.prSpots.push(via);
-    setLegPref(leg, { mode: 'pr', via });
+    if (!viaPoint(curDay, leg, $('#via-addr').value, !!$('#via-rem')?.checked)) return toast('Type a station or address first');
+    closeSheet(); save(); replan({ ask: false });
   },
   place({ ctx, v }) {
     const d = getDay(curDay), q = ctx.startsWith('ev:') ? null : d.plan.questions[+ctx.slice(1)];
@@ -1761,16 +1749,11 @@ const act = {
   'wz-next'() { wizNext(); },
   'wz-close'() { wizClose(); },
   pillow({ ev, m }) {
-    const e = findEv(ev); if (!e) return;
-    const r = S.eventRules?.[titleKey(e)];
-    if (r?.pillow != null && r.pillow !== +m) { if (+m) r.pillow = +m; else delete r.pillow; } // changing it changes the "every time" too
-    if (+m === (r?.pillow ?? 0)) delete e.pillow; else e.pillow = +m;
+    setPillow(curDay, ev, m);
     touch(); save(); closeSheet(); replan({ ask: false }); toast(+m ? `Leaving ${m} min earlier` : 'No extra time');
   },
   'pillow-all'({ ev }) {
-    const e = findEv(ev); if (!e) return;
-    const r = ((S.eventRules ||= {})[titleKey(e)] ||= {}), cur = e.pillow ?? r.pillow ?? 0;
-    if (r.pillow === cur) { delete r.pillow; e.pillow = cur; } else { r.pillow = cur; delete e.pillow; } // this trip keeps its extra time either way
+    togglePillowAll(curDay, ev);
     touch(); save(); refreshSheet(() => openTravel(getDay(curDay).plan.blocks.find(x => x.type === 'travel' && x.leg === ev)));
   },
   'wz-detail'({ k }) { wiz.detail = k || null; wizRender(); },
