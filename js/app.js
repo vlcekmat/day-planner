@@ -12,7 +12,7 @@ import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, an
 import { setPath, addMeal, deleteMeal } from './settings.js';
 import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
-import { deadlineRisks, weekDays } from './week.js';
+import { deadlineRisks, weekDays, rushRisky } from './week.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
@@ -182,15 +182,6 @@ let replanAgain = false, aheadP = null, stopAhead = false, aheadAgain = false;
  * Deadlines are a must: how much of each task with a deadline is planned before it (across the planned days)?
  * Returns the ones that won't make it, or are already late.
  */
-/** Give tasks that would miss their deadline top priority, then replan the days before it (once). */
-function rushRisky() {
-  let changed = false;
-  for (const { t, late } of deadlineRisks()) if (!late && !t.rush) { t.rush = true; changed = true; }
-  for (const t of S.tasks) if (t.rush && (t.done || !t.due || t.due < U.todayKey())) { delete t.rush; changed = true; }
-  if (!changed) return false;
-  for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
-  save(); return true;
-}
 function planAhead() {
   if (aheadP || planning || !S.settings.onboarded) return;
   aheadP = (async () => {

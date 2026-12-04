@@ -1,6 +1,6 @@
 // The week at a glance: per day, what's planned, how busy it is and what's at risk.
 // Shared by the web app and the iPhone app. No screen code here.
-import { S } from './store.js';
+import { S, save } from './store.js';
 import * as U from './util.js';
 import { freeGaps } from './planner.js';
 
@@ -25,6 +25,17 @@ export function deadlineRisks() {
     if (missing >= 1) out.push({ t, missing });
   }
   return out;
+}
+
+/** Give tasks that would miss their deadline top priority, and mark the plans from today on for replanning.
+ *  Returns true if anything changed (then plan the days again, once). */
+export function rushRisky() {
+  let changed = false;
+  for (const { t, late } of deadlineRisks()) if (!late && !t.rush) { t.rush = true; changed = true; }
+  for (const t of S.tasks) if (t.rush && (t.done || !t.due || t.due < U.todayKey())) { delete t.rush; changed = true; }
+  if (!changed) return false;
+  for (const [k, d] of Object.entries(S.days)) if (k >= U.todayKey() && d.plan) d.plan.stale = true;
+  save(); return true;
 }
 
 /**
