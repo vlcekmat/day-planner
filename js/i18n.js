@@ -301,7 +301,7 @@ const escRe = x => x.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
 const PT = Object.entries({
   "{}'s plan still shows the old version": 'Plán ještě ukazuje starou verzi',
   "{} aren't at {}": '{1} nejsou tady: {2}', "{} isn't at {}": '{1} není tady: {2}', 'needs {}': 'potřebuje: {1}', 'only {}–{}': 'jen {1}–{2}',
-  'Directions to {}': 'Navigovat do: {1}', 'Directions from {}': 'Navigovat z: {1}', 'via {}': 'přes: {1}', 'Kept at {}': 'Uloženo: {1}', '{} remembered': 'zapamatováno: {1}',
+ 'Directions to {}': 'Navigovat do: {1}', 'Directions from {}': 'Navigovat z: {1}', 'via {}': 'přes: {1}', 'Kept at {}': 'Uloženo: {1}', '{} remembered': 'zapamatováno: {1}',
   'after “{}”': 'po „{1}“', 'after {}': 'po: {1}', 'before {}': 'před: {1}', '{} added': '{1} přidán', '{} paused': '{1} pozastaven',
   '{} about {} (rough estimate)': '{1} asi {2} (hrubý odhad)', 'HTTP {}': 'HTTP {1}',
   'Suggested bedtime · up at {} tomorrow': 'Doporučená večerka · zítra vstáváte v {1}',

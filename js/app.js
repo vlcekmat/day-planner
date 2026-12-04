@@ -9,7 +9,7 @@ import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
-import { setPath, addMeal, deleteMeal } from './settings.js';
+import { setPath, addMeal, deleteMeal, rememberedPlaces, forgetPlace } from './settings.js';
 import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin, plannedOf, plannedText } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays, rushRisky } from './week.js';
@@ -1280,8 +1280,7 @@ function renderSettings() {
   const st = S.settings;
   const url = location.origin + location.pathname;
   const bind = (path, val, attrs = '') => `data-bind="${path}" value="${esc(val)}" ${attrs}`;
-  const places = [...Object.entries(S.places), ...Object.entries(S.placeOptions || {}).filter(([, l]) => l.length)
-    .map(([k, l]) => [k, l.length === 1 ? l[0] : { type: 'multi', label: l.map(placeLabel).join(' / ') }])];
+  const places = rememberedPlaces();
   if (!setPage) {
     const warn = k => (k === 'cal' && S.sync?.error) || (k === 'travel' && !st.home);
     main.innerHTML = `<header class="top"><div class="ttl left"><b>Settings</b><small>Changes save automatically</small></div></header>
@@ -1355,7 +1354,7 @@ function renderSettings() {
     lang: `<div class="seg" data-noi18n>${[['auto', 'Automatic'], ['en', 'English'], ['cs', 'Čeština']].map(([v, l]) => `<button class="${(st.lang || 'auto') === v ? 'on' : ''}" data-act="look-lang" data-v="${v}">${v === 'auto' ? (lang() === 'cs' ? 'Automaticky' : 'Automatic') : l}</button>`).join('')}</div>
     <p class="muted small">Automatic follows your phone.</p>`,
     places: `
-    ${places.length ? places.map(([k, p]) => `<div class="place" data-swipe="place:${esc(k)}"><span><b>${esc(k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''))}</b><small>${p.type === 'multi' ? esc(p.label) + ' (asks each day)' : p.type === 'addr' ? esc(p.address) : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before'}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
+    ${places.length ? places.map(p => `<div class="place" data-swipe="place:${esc(p.k)}"><span><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span><button class="mini danger" data-act="place-del" data-k="${esc(p.k)}">✕</button></div>`).join('') : '<p class="muted small">Answers you give to “Where is…?” are remembered here.</p>'}
   `,
     data: `
     <div class="two"><button data-act="export">Export backup</button><label class="btn">Import backup<input type="file" accept="application/json,.json" id="importfile" hidden></label></div>
@@ -1777,7 +1776,7 @@ const act = {
   },
   'pr-add'() { S.settings.prSpots.push({ name: '', address: '' }); touch(); render(); },
   'pr-del'({ i }) { S.settings.prSpots.splice(+i, 1); touch(); render(); },
-  'place-del'({ k }) { delete S.places[k]; if (S.placeOptions) delete S.placeOptions[k]; touch(); render(); },
+  'place-del'({ k }) { forgetPlace(k); touch(); render(); },
   async 'test-key'() {
     if (!S.settings.apiKey) return toast('Paste a key first');
     toast('Testing…');

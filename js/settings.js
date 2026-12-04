@@ -1,6 +1,6 @@
 // Changing settings and meals. Shared by the web app and the iPhone app. No screen code here.
 import { S, save } from './store.js';
-import { mealList } from './plan.js';
+import { mealList, placeLabel } from './plan.js';
 import { tasksChanged } from './tasks.js';
 
 /** Set a value by its path, e.g. setPath('settings.home', 'Street 1, Prague'). */
@@ -31,3 +31,13 @@ export function deleteMeal(k) {
   if (/^(breakfast|lunch|dinner)$/.test(k)) c.deleted = true; else delete S.settings.meals[k];
   tasksChanged(); return name;
 }
+
+/** Remembered answers to "Where is…?" and saved places of events: [{ k, name, sub, own }] (own: name is the event's title or your text). */
+export function rememberedPlaces() {
+  const all = [...Object.entries(S.places), ...Object.entries(S.placeOptions || {}).filter(([, l]) => l.length)
+    .map(([k, l]) => [k, l.length === 1 ? l[0] : { type: 'multi', label: l.map(placeLabel).join(' / ') }])];
+  return all.map(([k, p]) => ({ k, name: k.replace(/^title:/, '“') + (k.startsWith('title:') ? '”' : ''),
+    sub: p.type === 'multi' ? p.label + ' (asks each day)' : p.type === 'addr' ? p.address : p.type === 'home' ? 'Home' : p.type === 'online' ? 'Online' : 'Same place as before' }));
+}
+/** Forget a remembered place. */
+export function forgetPlace(k) { delete S.places[k]; if (S.placeOptions) delete S.placeOptions[k]; save(); }
