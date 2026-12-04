@@ -10,9 +10,10 @@ import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 import { setPath, addMeal, deleteMeal } from './settings.js';
-import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin } from './blocks.js';
+import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin, plannedOf, plannedText } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays, rushRisky } from './week.js';
+import { TOD, prefTod, prefDays, prefText, detailList, setDetail, solveClash } from './details.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
@@ -759,14 +760,6 @@ function constraintText(t) {
 
 const listJoin = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
 /** Upcoming planned pieces of a task: [{k, start, end}] from now on, across planned days. */
-function plannedOf(id) {
-  const today = U.todayKey(), now = Date.now(), out = [];
-  for (const k of Object.keys(S.days).filter(k => k >= today).sort()) {
-    for (const b of S.days[k].plan?.blocks || []) if (b.type === 'task' && b.taskId === id && !b.skip && b.end > now) out.push({ k, start: b.start, end: b.end });
-  }
-  return out;
-}
-const plannedText = id => { const l = plannedOf(id); return l.length ? l.map(b => `${U.dayLabel(b.k).toLowerCase()} ${U.fmt(b.start)}–${U.fmt(b.end)}`).join(', ') : ''; };
 const FILTER_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>';
 const taskView = () => (S.settings.taskView ||= { group: 'cat', filter: 'all' });
 
@@ -866,11 +859,8 @@ function refreshTaskEdit(t) {
 }
 const editing = () => sheetOpen && !!$('#ttitle');
 
-const TOD = [['', 'Any time'], ['morning', 'Morning'], ['midday', 'Midday'], ['afternoon', 'Afternoon'], ['evening', 'Evening']];
 const editOpen = new Set();
 document.addEventListener('toggle', e => { const g = e.target.dataset?.g; if (g) e.target.open ? editOpen.add(g) : editOpen.delete(g); }, true);
-const prefTod = t => { const v = t.pref?.tod; return !v ? [] : Array.isArray(v) ? v : [v]; };
-const prefDays = t => { const d = t.pref?.days; return !d ? [] : Array.isArray(d) ? d : d === 'we' ? [0, 6] : [1, 2, 3, 4, 5]; };
 /** Pick a meal, event, habit, task or category to tie something to. */
 function refOptions(cur, selfId, { cats: withCats = false } = {}) {
   const others = S.tasks.filter(x => !x.done && x.id !== selfId);
@@ -886,13 +876,6 @@ function refOptions(cur, selfId, { cats: withCats = false } = {}) {
 function afterSelect(t, must) {
   const cur = t.afterRef && !!t.afterRef.must === must ? t.afterRef.ref : '';
   return `<select class="afterref" data-id="${t.id}" data-must="${must ? 1 : ''}"><option value="">${must ? 'Only after: anything' : 'Ideally after: anything'}</option>${refOptions(cur, t.id, { cats: true })}</select>`;
-}
-function prefText(t) {
-  const out = [], tod = prefTod(t), d = prefDays(t);
-  if (tod.length) out.push('ideally ' + TOD.filter(([v]) => tod.includes(v)).map(([, l]) => l.toLowerCase()).join(' or '));
-  if (d.length) out.push('ideally ' + daysText({ days: d }));
-  if (t.afterRef && !t.afterRef.must) out.push('ideally after ' + refName(t.afterRef.ref));
-  return out;
 }
 let editId = null;
 /* ---------- adding a task or habit: one question at a time ---------- */
@@ -954,11 +937,8 @@ function wizAnswer(k, v) {
   if (k === 'time' && v === 'other') { wiz.other = true; return wizRender(); }
   if (k === 'due' && v === 'pick') { wiz.pick = true; return wizRender(); }
   if (k === 'where' && v === 'new') { wiz.newPlace = true; return wizRender(); }
-  if (k === 'clash') {
-    if (v === 'drop') t.needs = (t.needs || []).filter(id => !itemClash(t).some(th => th.id === id));
-    else if (v === 'take') { for (const th of itemClash(t)) { delete th.fixed; th.at = [...new Set([...keptAt(th), 'home'])]; } save(); }
-    else { const pl = [{ key: 'home', label: 'Home' }, ...knownPlaces()].find(x => x.key === v) || { key: v, label: placeName(v) }; t.where = { key: pl.key, label: pl.label, ...(pl.address ? { address: pl.address } : {}) }; }
-  } else setTaskField(t, k, v);
+  if (k === 'clash') solveClash(t, v);
+  else setTaskField(t, k, v);
   touch();
   if (k === 'moment' || k === 'item') return wizRender(); // several can be picked
   wiz.pick = wiz.other = wiz.newCat = wiz.newPlace = false; wizNext();
@@ -972,20 +952,7 @@ function wizFinish(more) {
   if (from === 'today') replan({ ask: false }); else render();
 }
 /** Optional details offered at the end: [key, label, current value or '' when not set]. */
-function wizDetails(t) {
-  const hab = !!t.habit, dur = [...(t.duringEv || []), ...(t.withTask ? ['with ' + (findTask(t.withTask)?.title || '?')] : [])];
-  return [
-    !hab && ['pref', 'Preferred time and days', prefText(t).join(' · ')],
-    ['win', 'Only between certain times', [t.after && 'from ' + t.after, t.before && 'by ' + t.before, !hab && t.onDay && 'on ' + U.dayLabel(t.onDay)].filter(Boolean).join(' · ')],
-    !hab && ['days', 'Only on certain days', daysText(t)],
-    !hab && ['after', 'After something', t.afterRef ? (t.afterRef.must ? 'only after ' : 'ideally after ') + refName(t.afterRef.ref) : ''],
-    !hab && ['ev', 'Before or after an event', t.evRel ? `${t.evRel.when} ${t.evRel.title}` : ''],
-    ['during', 'Can be done during something', dur.join(', ')],
-    !hab && !longTask(t) && ['split', 'Splitting', t.spread ? 'over several days' : t.split === 'no' ? 'in one go' : typeof t.split === 'number' ? `pieces of ${t.split}+ min` : ''],
-    !hab && ['block', 'Blocked for now', t.block ? blockText(t) : ''],
-    ['eff', 'How demanding it is', t.effort ? EFF[t.effort] : ''],
-  ].filter(Boolean);
-}
+const wizDetails = detailList;
 function wizDetailBody(t, k) {
   const id = t.id, chips = (act2, opts, on) => `<div class="chips">${opts.map(([v, l]) => `<button class="${on(v) ? 'on' : ''}" data-act="${act2}" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>`;
   if (k === 'pref') return `<p class="muted small">A hint: planned like this when it fits.</p><p class="lbl">Time of day</p>
@@ -1572,17 +1539,8 @@ const act = {
     if (!c.needs.length) delete c.needs;
     mealOpen = k; touch(); mealRefresh(k);
   },
-  tsplit({ id, v }) { const t = findTask(id); if (!v) delete t.split; else t.split = v === 'no' ? 'no' : +v; touch(); refreshTaskEdit(t); },
-  tpref({ id, k, v }) {
-    const t = findTask(id); t.pref ||= {};
-    const toggle = (a, x) => a.includes(x) ? a.filter(y => y !== x) : [...a, x];
-    if (k === 'tod') t.pref.tod = v ? toggle(prefTod(t), v) : [];
-    else if (k === 'days') t.pref.days = v ? v.split(',').map(Number) : [];
-    else if (k === 'day1') t.pref.days = toggle(prefDays(t), +v);
-    for (const x of ['tod', 'days']) if (!t.pref[x]?.length) delete t.pref[x];
-    if (!Object.keys(t.pref).length) delete t.pref;
-    touch(); refreshTaskEdit(t);
-  },
+  tsplit({ id, v }) { const t = findTask(id); setDetail(t, 'split', v); touch(); refreshTaskEdit(t); },
+  tpref({ id, k, v }) { const t = findTask(id); setDetail(t, { tod: 'prefTod', days: 'prefDays', day1: 'prefDay' }[k], v); touch(); refreshTaskEdit(t); },
   'better-use'() { const d = getDay(curDay); if (!d.better) return; d.plan = d.better.plan; delete d.better; delete d.planNote; saveNow(); scrollNow = true; render(); toast('Using the better plan'); setTimeout(planAhead, 800); },
   'better-no'() { const d = getDay(curDay); d.betterNo = unplacedMin(d.better?.plan); delete d.better; save(); render(); },
   'note-ok'() { delete getDay(curDay).planNote; save(); render(); },
@@ -1605,33 +1563,14 @@ const act = {
     touch(); refreshTaskEdit(t);
   },
   tmode({ v }) { taskView().mode = v; save(); render(); },
-  tdays({ id, v }) { const t = findTask(id); if (v) t.days = v.split(',').map(Number); else delete t.days; touch(); refreshTaskEdit(t); },
-  tday1({ id, v }) {
-    const t = findTask(id), n = +v, d = t.days || [];
-    t.days = d.includes(n) ? d.filter(x => x !== n) : [...d, n];
-    if (!t.days.length) delete t.days;
-    touch(); refreshTaskEdit(t);
-  },
-  tevrel({ id, v }) { const t = findTask(id); if (v) t.evRel = { when: v, title: t.evRel?.title || eventTitles()[0] || '' }; else delete t.evRel; touch(); refreshTaskEdit(t); },
-  tduring({ id, v }) {
-    const t = findTask(id), d = t.duringEv || [];
-    t.duringEv = d.includes(v) ? d.filter(x => x !== v) : [...d, v];
-    if (!t.duringEv.length) delete t.duringEv;
-    touch(); refreshTaskEdit(t);
-  },
-  tblock({ id, v }) {
-    const t = findTask(id);
-    if (!v) delete t.block;
-    else t.block = { kind: v, ...(v === 'until' ? { until: U.addDays(U.todayKey(), 1) } : {}) };
-    touch(); refreshTaskEdit(t);
-  },
+  tdays({ id, v }) { const t = findTask(id); setDetail(t, 'days', v); touch(); refreshTaskEdit(t); },
+  tday1({ id, v }) { const t = findTask(id); setDetail(t, 'day', v); touch(); refreshTaskEdit(t); },
+  tevrel({ id, v }) { const t = findTask(id); setDetail(t, 'evRel', v); touch(); refreshTaskEdit(t); },
+  tduring({ id, v }) { const t = findTask(id); setDetail(t, 'during', v); touch(); refreshTaskEdit(t); },
+  tblock({ id, v }) { const t = findTask(id); setDetail(t, 'block', v); touch(); refreshTaskEdit(t); },
   tdue({ id, v }) { const t = findTask(id); if (v) t.due = v; else { delete t.due; delete t.dueTime; } touch(); refreshTaskEdit(t); },
-  tspread({ id, v }) {
-    const t = findTask(id);
-    if (!v) { delete t.spread; delete t.perDay; } else { t.spread = true; if (v === 'auto') delete t.perDay; else t.perDay = +v; }
-    touch(); refreshTaskEdit(t);
-  },
-  teff({ id, v }) { const t = findTask(id); if (v) t.effort = v; else delete t.effort; touch(); refreshTaskEdit(t); },
+  tspread({ id, v }) { const t = findTask(id); setDetail(t, 'spread', v); touch(); refreshTaskEdit(t); },
+  teff({ id, v }) { const t = findTask(id); setDetail(t, 'effort', v); touch(); refreshTaskEdit(t); },
   tfilter({ v }) { taskView().filter = v; save(); if (sheetOpen) closeSheet(); render(); },
   tgroup({ v }) { taskView().group = v; save(); render(); openTaskView(); },
   tview() { openTaskView(); },

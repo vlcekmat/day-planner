@@ -184,3 +184,15 @@ export function planDiff(a, b) {
   return out;
 }
 export const unplacedMin = p => (p?.unplaced || []).reduce((a, u) => a + (u.min || 0), 0);
+
+// ── When a task is planned ──
+/** The coming blocks of a task: [{ k, start, end }] */
+export function plannedOf(id) {
+  const today = U.todayKey(), now = Date.now(), out = [];
+  for (const k of Object.keys(S.days).filter(k => k >= today).sort()) {
+    for (const b of S.days[k].plan?.blocks || []) if (b.type === 'task' && b.taskId === id && !b.skip && b.end > now) out.push({ k, start: b.start, end: b.end });
+  }
+  return out;
+}
+/** "fri 9:00–9:30, sat 10:00–10:30" ('' = not planned) */
+export const plannedText = id => { const l = plannedOf(id); return l.length ? l.map(b => `${U.dayLabel(b.k).toLowerCase()} ${U.fmt(b.start)}–${U.fmt(b.end)}`).join(', ') : ''; };
