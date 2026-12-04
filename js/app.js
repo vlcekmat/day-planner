@@ -10,6 +10,8 @@ import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 import { setPath, addMeal, deleteMeal } from './settings.js';
+import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock } from './blocks.js';
+const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays } from './week.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
 import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
@@ -698,24 +700,6 @@ function openBlock(b) {
   }
 }
 
-/** Free times on a planned day where something of this length fits (not counting the thing itself). */
-function freeSlots(k, durMin, isSelf) {
-  const p = S.days[k]?.plan; if (!p) return [];
-  const st = S.settings, now = Date.now(), len = durMin * MIN;
-  let s0 = U.at(k, st.dayStart), e0 = U.at(k, st.dayEnd);
-  if (e0 <= s0) e0 += 864e5;
-  if (k === U.todayKey()) s0 = Math.max(s0, U.ceil5(now));
-  const busy = p.blocks.filter(b => !b.skip && b.type !== 'break' && !isSelf(b));
-  const here = p.blocks.filter(isSelf).map(b => b.start);
-  const out = [];
-  for (const g of freeGaps(s0, e0, busy)) {
-    const a = U.ceil5(g.start);
-    if (g.end - a < len) continue;
-    out.push(a);
-    if (g.end - len - a >= 90 * MIN) out.push(Math.floor((g.end - len) / (5 * MIN)) * 5 * MIN); // also late in a long gap
-  }
-  return out.filter(t => !here.some(h => Math.abs(h - t) < 15 * MIN)).slice(0, 5); // not where it already is
-}
 /** "Can it move to another time?" Offer times where it fits; the choice is remembered and can be changed again. */
 function openMove(kind, id) {
   const ev = kind === 'ev' ? findEv(id) : null, t = kind === 'task' ? findTask(id) : null;
@@ -774,15 +758,6 @@ function setLegPref(leg, patch) {
   const next = { ...legPref(d.legModes[leg]), ...patch };
   if (!next.mode && !next.vehicles?.length) delete d.legModes[leg]; else d.legModes[leg] = next;
   closeSheet(); save(); replan({ ask: false });
-}
-
-/** Change an event only inside the planner. Calendar events keep their edit across syncs. */
-function editEvent(e, patch) {
-  if (e.source === 'cal' || e.source === 'manual') {
-    if (!e.orig) e.orig = { title: e.title, start: e.start, end: e.end };
-    e.edit = { ...(e.edit || {}), ...patch };
-  }
-  Object.assign(e, patch);
 }
 
 // ───────────────────────── tasks ─────────────────────────
@@ -2017,37 +1992,6 @@ addEventListener('pointercancel', swipeEnd);
 
 /* ---------- drag to move: long-press an event or task on the timeline ---------- */
 /** Move an event to another day: it's hidden on its own day and a copy lives on the new one (survives calendar syncs). */
-function moveEventDay(fromKey, e, toKey, start, end) {
-  if (e.movedFrom) { // already a moved copy
-    const home = e.movedFrom;
-    getDay(fromKey).events = getDay(fromKey).events.filter(x => x !== e);
-    if (toKey === home.key) { const o = getDay(home.key).events.find(x => x.id === home.id); if (o) { delete o.movedTo; editEvent(o, { start, end }); } return; }
-    getDay(toKey).events = getDay(toKey).events.filter(x => x.id !== e.id);
-    getDay(toKey).events.push({ ...e, start, end }); return;
-  }
-  e.movedTo = toKey;
-  const copy = { ...e, id: e.id + '@moved', source: 'moved', movedFrom: { key: fromKey, id: e.id, start: e.orig?.start ?? e.start }, start, end };
-  delete copy.movedTo; delete copy.edit; delete copy.orig;
-  getDay(toKey).events = getDay(toKey).events.filter(x => x.id !== copy.id);
-  getDay(toKey).events.push(copy);
-}
-function unmoveEvent(key, id) {
-  const c = getDay(key).events.find(x => x.id === id); if (!c?.movedFrom) return;
-  getDay(key).events = getDay(key).events.filter(x => x !== c);
-  const o = getDay(c.movedFrom.key).events.find(x => x.id === c.movedFrom.id);
-  if (o) { delete o.movedTo; if (o.orig) { Object.assign(o, o.orig); delete o.edit; delete o.orig; } }
-}
-/** Fixed blocks ("keep it here"): a task part is pinned on the task; a habit or meal is pinned for that day. */
-const pinKey = b => b.type === 'meal' ? 'meal:' + b.meal : 'task:' + b.taskId + (b.occ && b.occ !== 'pin' ? '#' + b.occ : '');
-const isFixed = (b, key = curDay) => b.type === 'task' && !findTask(b.taskId)?.habit ? b.occ === 'pin' : getDay(key).pins?.[pinKey(b)] != null;
-function fixBlock(b, key, start) {
-  if (b.type === 'task' && !findTask(b.taskId)?.habit) { const t = findTask(b.taskId); t.pin = { day: key, start, min: Math.round((b.end - b.start) / MIN) }; delete t.notBefore; }
-  else (getDay(key).pins ||= {})[pinKey(b)] = start;
-}
-function unfixBlock(b, key) {
-  if (b.type === 'task' && !findTask(b.taskId)?.habit) delete findTask(b.taskId).pin;
-  else if (getDay(key).pins) delete getDay(key).pins[pinKey(b)];
-}
 const fixBtn = b => isFixed(b) ? `<button class="on" data-act="unfix" data-id="${b.id}">Fixed here · let the planner move it</button>` : `<button data-act="fix" data-id="${b.id}">Keep it here when replanning</button>`;
 // ── swipe the plan sideways to page through days, like a calendar ──
 let pager = null;
