@@ -9,7 +9,7 @@ import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
-import { setPath, addMeal, deleteMeal, rememberedPlaces, forgetPlace } from './settings.js';
+import { setPath, addMeal, deleteMeal, rememberedPlaces, forgetPlace, mealPlaces, setMealWhere, setMealMust, toggleMealNeed } from './settings.js';
 import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin, plannedOf, plannedText } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays, rushRisky } from './week.js';
@@ -1212,7 +1212,7 @@ function openItem(i) {
 /** Where a meal happens (preferred or required) and what it needs, folded away under one line. */
 function mealMore(k, c) {
   const things = S.settings.things || [];
-  const places = [{ key: 'home', label: 'Home', address: S.settings.home }, ...knownPlaces()];
+  const places = mealPlaces();
   const sum = [c.where ? (c.whereMust ? 'only at ' : 'ideally at ') + c.where.label : '', ...(c.needs || []).map(id => things.find(t => t.id === id)?.name).filter(Boolean)].filter(Boolean).join(' · ');
   return `<details class="mealmore" ${mealOpen === k ? 'open' : ''} data-meal="${k}"><summary>${sum ? esc(sum) : 'Place and items'}</summary>
     <p class="lbl">Where</p>
@@ -1525,19 +1525,10 @@ const act = {
   'meal-dur'({ k, m }) { S.settings.meals[k].dur = +m; touch(); save(); mealRefresh(k); },
   'meal-on'({ k }) { const c = S.settings.meals[k]; c.on = !c.on; touch(); save(); mealRefresh(k); },
   'meal-del'({ k }) { closeSheet(); swipeDelete('meal:' + k); },
-  'meal-where'({ k, p }) {
-    const c = S.settings.meals[k]; mealOpen = k;
-    if (!p) { delete c.where; delete c.whereMust; }
-    else { const pl = p === 'home' ? { key: 'home', label: 'Home' } : knownPlaces().find(x => x.key === p); if (pl) c.where = { key: pl.key, label: pl.label }; }
-    touch(); mealRefresh(k);
-  },
-  'meal-must'({ k, v }) { const c = S.settings.meals[k]; c.whereMust = !!v; mealOpen = k; touch(); mealRefresh(k); },
-  'meal-need'({ k, id }) {
-    const c = S.settings.meals[k], n = c.needs || [];
-    c.needs = n.includes(id) ? n.filter(x => x !== id) : [...n, id];
-    if (!c.needs.length) delete c.needs;
-    mealOpen = k; touch(); mealRefresh(k);
-  },
+  'meal-where'({ k, p }) { mealOpen = k; setMealWhere(k, p); touch(); mealRefresh(k); },
+  'meal-must'({ k, v }) { mealOpen = k; setMealMust(k, v); touch(); mealRefresh(k); },
+  'meal-need'({ k, id }) { mealOpen = k; toggleMealNeed(k, id); touch(); mealRefresh(k); },
+
   tsplit({ id, v }) { const t = findTask(id); setDetail(t, 'split', v); touch(); refreshTaskEdit(t); },
   tpref({ id, k, v }) { const t = findTask(id); setDetail(t, { tod: 'prefTod', days: 'prefDays', day1: 'prefDay' }[k], v); touch(); refreshTaskEdit(t); },
   'better-use'() { const d = getDay(curDay); if (!d.better) return; d.plan = d.better.plan; delete d.better; delete d.planNote; saveNow(); scrollNow = true; render(); toast('Using the better plan'); setTimeout(planAhead, 800); },

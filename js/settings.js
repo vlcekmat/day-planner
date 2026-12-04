@@ -1,7 +1,7 @@
 // Changing settings and meals. Shared by the web app and the iPhone app. No screen code here.
 import { S, save } from './store.js';
 import { mealList, placeLabel } from './plan.js';
-import { tasksChanged } from './tasks.js';
+import { tasksChanged, knownPlaces } from './tasks.js';
 
 /** Set a value by its path, e.g. setPath('settings.home', 'Street 1, Prague'). */
 export function setPath(path, val) {
@@ -41,3 +41,21 @@ export function rememberedPlaces() {
 }
 /** Forget a remembered place. */
 export function forgetPlace(k) { delete S.places[k]; if (S.placeOptions) delete S.placeOptions[k]; save(); }
+
+/** Where a meal can happen: [{ key, label }] ('' = anywhere) */
+export const mealPlaces = () => [{ key: 'home', label: 'Home' }, ...knownPlaces().map(p => ({ key: p.key, label: p.label }))];
+/** A meal's place ('' = anywhere), whether it's required, and items it needs. */
+export function setMealWhere(k, p) {
+  const c = S.settings.meals[k]; if (!c) return;
+  if (!p) { delete c.where; delete c.whereMust; }
+  else { const pl = mealPlaces().find(x => x.key === p); if (pl) c.where = { key: pl.key, label: pl.label }; }
+  tasksChanged(); save();
+}
+export function setMealMust(k, must) { const c = S.settings.meals[k]; if (!c) return; c.whereMust = !!must; tasksChanged(); save(); }
+export function toggleMealNeed(k, id) {
+  const c = S.settings.meals[k]; if (!c) return;
+  const n = c.needs || [];
+  c.needs = n.includes(id) ? n.filter(x => x !== id) : [...n, id];
+  if (!c.needs.length) delete c.needs;
+  tasksChanged(); save();
+}
