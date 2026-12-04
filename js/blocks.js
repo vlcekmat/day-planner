@@ -168,3 +168,19 @@ export function toggleEventRule(e, rule) {
   rules[rule] = !eventRule(e)[rule]; delete e[rule === 'meals' ? 'mealsOk' : 'tasksOk'];
 }
 export function deleteEvent(key, id) { const d = getDay(key); d.events = d.events.filter(e => e.id !== id); }
+
+// ── Comparing plans ──
+/** What changed for your tasks between two plans, in a few short lines. */
+export function planDiff(a, b) {
+  if (!a || !b) return [];
+  const first = p => { const m = new Map(); for (const x of p.blocks) if (x.type === 'task' && !x.done) { const k = x.taskId + (x.occ ? '#' + x.occ : ''); if (!m.has(k) || x.start < m.get(k).start) m.set(k, x); } return m; };
+  const A = first(a), B = first(b), out = [];
+  for (const [k, x] of B) {
+    const o = A.get(k);
+    if (!o) out.push({ title: x.title, to: x.start });
+    else if (Math.abs(o.start - x.start) >= 15 * MIN) out.push({ title: x.title, from: o.start, to: x.start });
+  }
+  for (const [k, o] of A) if (!B.has(k) && o.end > Date.now()) out.push({ title: o.title, from: o.start, gone: true });
+  return out;
+}
+export const unplacedMin = p => (p?.unplaced || []).reduce((a, u) => a + (u.min || 0), 0);

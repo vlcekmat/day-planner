@@ -10,7 +10,7 @@ import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
 import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
 import { setPath, addMeal, deleteMeal } from './settings.js';
-import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule } from './blocks.js';
+import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays, rushRisky } from './week.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
@@ -210,20 +210,6 @@ function planAhead() {
 }
 /** Your edits aren't in the plan yet: a calm notice at the top, like the deadline alert. */
 const replanNotice = (actName = 'plan-now') => dirty && !planning ? `<div class="notice ask"><div class="nh"><span><b>Your changes aren't in the plan yet</b><small>${esc(U.dayLabel(curDay))}'s plan still shows the old version</small></span><button class="pill" data-act="${actName}">Replan</button></div></div>` : '';
-/** What changed for your tasks between two plans, in a few short lines. */
-function planDiff(a, b) {
-  if (!a || !b) return [];
-  const first = p => { const m = new Map(); for (const x of p.blocks) if (x.type === 'task' && !x.done) { const k = x.taskId + (x.occ ? '#' + x.occ : ''); if (!m.has(k) || x.start < m.get(k).start) m.set(k, x); } return m; };
-  const A = first(a), B = first(b), out = [];
-  for (const [k, x] of B) {
-    const o = A.get(k);
-    if (!o) out.push({ title: x.title, to: x.start });
-    else if (Math.abs(o.start - x.start) >= 15 * MIN) out.push({ title: x.title, from: o.start, to: x.start });
-  }
-  for (const [k, o] of A) if (!B.has(k) && o.end > Date.now()) out.push({ title: o.title, from: o.start, gone: true });
-  return out;
-}
-const unplacedMin = p => (p?.unplaced || []).reduce((a, u) => a + (u.min || 0), 0);
 /** Quietly try a fresh plan for today; if it fits more of your tasks, say so loudly and let you take it. */
 let seeking = false;
 async function seekBetter() {
@@ -1809,7 +1795,7 @@ const act = {
     clearTimeout(settleT); settle(); // anything not yet recorded counts as the last change
     const prev = undoStack.pop(); if (!prev) { $('#undobtn')?.classList.remove('show'); return toast('Nothing to undo'); }
     const o = JSON.parse(prev);
-    S.tasks = o.tasks; S.settings = o.settings; S.eventRules = o.eventRules; S.places = o.places; S.placeOptions = o.placeOptions; S.days = o.days;
+    S.tasks = o.tasks; if (o.categories) S.categories = o.categories; S.settings = o.settings; S.eventRules = o.eventRules; S.places = o.places; S.placeOptions = o.placeOptions; S.days = o.days;
     stableUser = userPart(); stableFull = fullPart();
     dirty = true; S.tasksAt = Date.now(); saveNow(); applyTheme();
     if (sheetOpen) closeSheet();
@@ -2097,9 +2083,9 @@ document.addEventListener('click', e => {
   if (fn) { e.stopPropagation(); fn({ ...el.dataset }, el); if (el.dataset.act !== 'undo') settleSoon(); }
 });
 // ── undo: every change keeps the state from before it; the Undo button steps back one change at a time ──
-const userPart = () => JSON.stringify({ t: S.tasks, s: S.settings, r: S.eventRules, p: S.places, o: S.placeOptions,
+const userPart = () => JSON.stringify({ t: S.tasks, c: S.categories, s: S.settings, r: S.eventRules, p: S.places, o: S.placeOptions,
   d: Object.fromEntries(Object.entries(S.days).map(([k, d]) => [k, { ...d, plan: undefined, better: undefined, betterNo: undefined, planNote: undefined }])) });
-const fullPart = () => JSON.stringify({ tasks: S.tasks, settings: S.settings, eventRules: S.eventRules, places: S.places, placeOptions: S.placeOptions, days: S.days });
+const fullPart = () => JSON.stringify({ tasks: S.tasks, categories: S.categories, settings: S.settings, eventRules: S.eventRules, places: S.places, placeOptions: S.placeOptions, days: S.days });
 let undoStack = [], stableUser = userPart(), stableFull = fullPart(), settleT = null;
 /** After a change settles, remember how things were before it (replans alone don't count as a change). */
 function settle() {
