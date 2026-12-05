@@ -118,3 +118,21 @@ export function choosePlace(day, { q = null, evId }, v, { address = '', remember
   if (remember) addTitleOption(e, { ...place, usedAt: Date.now() });
   save(); return null;
 }
+
+/** Today only: 'in' = do it this day (first, even if it would wait), 'out' = leave it out this day, '' = as usual. */
+export function setToday(day, id, mode) {
+  const d = getDay(day);
+  d.include = (d.include || []).filter(x => x !== id); d.exclude = (d.exclude || []).filter(x => x !== id);
+  if (mode === 'in') d.include.push(id); else if (mode === 'out') d.exclude.push(id);
+  if (!d.include.length) delete d.include; if (!d.exclude.length) delete d.exclude;
+  if (d.plan) d.plan.stale = true;
+  save();
+}
+/** When a task should happen this day: '' | morning | midday | afternoon | evening */
+export function setTodayWhen(day, id, tod) {
+  const d = getDay(day);
+  if (tod) (d.when ||= {})[id] = tod; else if (d.when) { delete d.when[id]; if (!Object.keys(d.when).length) delete d.when; }
+  if (d.plan) d.plan.stale = true;
+  save();
+}
+export const todayMode = (day, id) => (getDay(day).include || []).includes(id) ? 'in' : (getDay(day).exclude || []).includes(id) ? 'out' : '';

@@ -724,3 +724,16 @@ input[type=time]::-webkit-datetime-edit, input[type=date]::-webkit-datetime-edit
 [data-swipe] { transition: border-radius .2s; }
 [data-swipe].swiping { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
 .swipeacts .sw-edit { background: color-mix(in srgb, var(--muted) 80%, #000); }
+
+/* the plan's + sheet: quick add, and what's in this day */
+.quick { display: flex; gap: 8px; }
+.quick input { flex: 1; }
+.dayrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.15)); }
+.dayname { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: none; border: 0; padding: 0; text-align: left; font-size: 16px; color: inherit; }
+.dayname small { font-size: 13px; }
+.dayname small.warn { color: #d9822b; }
+.sw { width: 50px; height: 30px; flex: none; border-radius: 999px; border: 0; padding: 0; background: rgba(127,127,127,.3); position: relative; transition: background .2s; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.sw.on { background: var(--accent); }
+.sw.on::after { transform: translateX(20px); }
+@media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } }

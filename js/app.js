@@ -8,7 +8,7 @@ import { legPref, placeFor as placeOf, locText as locOf, titleOptions, addTitleO
 import { hasFeeds, syncCalendars, workerCode } from './icloud.js';
 import { VERSION } from './version.js';
 import { startI18n, lang, locale, tr } from './i18n.js';
-import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace } from './actions.js';
+import { findTask, habitWhens, habitKey, savedPlaces, markDone as markDoneIn, answer, placeChoices, choosePlace, setToday, setTodayWhen, todayMode } from './actions.js';
 import { setPath, addMeal, deleteMeal, rememberedPlaces, forgetPlace, mealPlaces, setMealWhere, setMealMust, toggleMealNeed } from './settings.js';
 import { freeSlots, editEvent, moveEventDay, unmoveEvent, isFixed as isFixedIn, fixBlock, unfixBlock, toggleVehicle, viaPoint, setPillow, togglePillowAll, toggleEventBring, addEventBring, toggleEventRule, planDiff, unplacedMin, plannedOf, plannedText } from './blocks.js';
 const isFixed = (b, key = curDay) => isFixedIn(b, key);
@@ -143,7 +143,7 @@ function addClears(root = document) {
 }
 new MutationObserver(() => { tidyLabels(); syncNeeds(); addClears(); }).observe(document.body, { childList: true, subtree: true });
 const keepScroll = fn => { const y = scrollY; fn(); scrollTo(0, y); };
-function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; }
+function closeSheet() { $('#sheet').classList.remove('open'); sheetOpen = false; checkin = null; dayOpen = null; dayDone(); }
 const plan = () => getDay(curDay).plan;
 const findBlock = id => plan()?.blocks.find(b => b.id === id);
 const findEv = id => getDay(curDay).events.find(e => e.id === id);
@@ -1373,6 +1373,37 @@ function renderSettings() {
 }
 
 
+// The plan's +: add something for this day in one line, choose what's in this day's plan, or add something else.
+let quickMin = 30, dayOpen = null, dayChanged = false;
+const WHEN_TODAY = { morning: 'this morning', midday: 'around midday', afternoon: 'this afternoon', evening: 'this evening' };
+function openDaySheet(keepFocus = false) {
+  const d = getDay(curDay);
+  const planned = new Set((d.plan?.blocks || []).filter(b => b.type === 'task' && !b.skip).map(b => String(b.taskId).split('#')[0]));
+  const all = S.tasks.filter(t => !t.done && !(t.habit && d.habits?.[t.id]));
+  const row = (t, inPlan) => {
+    const m = todayMode(curDay, t.id), on = m === 'in' || (inPlan && m !== 'out'), w = d.when?.[t.id] || '';
+    const sub = [t.habit ? habitText(t).split(' · ')[0] : U.dur(t.remaining), m === 'out' ? 'left out this day' : '', w ? WHEN_TODAY[w] : ''].filter(Boolean).join(' · ');
+    return `<div class="dayrow"><button class="dayname" data-act="day-open" data-id="${t.id}"><span>${t.habit ? '↻ ' : ''}<span data-noi18n>${esc(t.title)}</span></span><small class="${m === 'out' ? 'warn' : 'muted'}">${esc(sub)}</small></button>
+      <button class="sw${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(t.title)}" data-act="day-set" data-id="${t.id}" data-v="${on ? (inPlan ? 'out' : '') : (inPlan ? '' : 'in')}"></button></div>
+      ${dayOpen === t.id ? `<div class="chips">${TOD.map(([v, l]) => `<button class="${w === v ? 'on' : ''}" data-act="day-when" data-id="${t.id}" data-v="${v}">${l}</button>`).join('')}</div>` : ''}`;
+  };
+  const inP = all.filter(t => planned.has(t.id)), outP = all.filter(t => !planned.has(t.id));
+  openSheet(`<h3>${curDay === U.todayKey() ? 'Today' : esc(U.dayLabel(curDay))}</h3>
+    <div class="quick"><input type="text" id="quickt" placeholder="Something else to do" enterkeyhint="done"><button class="primary" data-act="day-add">Add</button></div>
+    <div class="chips">${[10, 15, 30, 45, 60, 90, 120].map(m => `<button class="${quickMin === m ? 'on' : ''}" data-act="day-min" data-v="${m}">${U.dur(m)}</button>`).join('')}</div>
+    ${inP.length ? `<p class="lbl">In the plan ${tip('Turn one off to leave it out of this day. Tap one to choose when this day.')}</p>${inP.map(t => row(t, true)).join('')}` : ''}
+    ${outP.length ? `<p class="lbl">Not in the plan ${tip("Turn one on to do it this day: it's planned first, even if it would wait.")}</p>${outP.map(t => row(t, false)).join('')}` : ''}
+    <div class="wzlist" style="margin-top:14px">
+      <button data-act="wiz-new" data-k="task"><b>Task</b><small>Something to get done</small></button>
+      <button data-act="wiz-new" data-k="habit"><b>Habit</b><small>Something you do regularly</small></button>
+      <button data-act="add-event"><b>Event</b><small>Something at a fixed time</small></button>
+      <button data-act="move"><b>Change of location</b><small>Where you'll be from a certain time</small></button></div>`);
+  const inp = $('#quickt');
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act['day-add'](); } });
+  if (keepFocus) inp.focus();
+}
+function dayDone() { if (dayChanged) { dayChanged = false; replan({ ask: false }); } }
+
 function openAddEvent() {
   const now = new Date(U.ceil5(Date.now() + 30 * MIN));
   const hm = t => `${U.pad(t.getHours())}:${U.pad(t.getMinutes())}`;
@@ -1597,6 +1628,15 @@ const act = {
   'clear-done'() { S.tasks = S.tasks.filter(t => !t.done); save(); render(); },
   // events / import
   'add-event'() { openAddEvent(); },
+  'day-add'() {
+    const text = $('#quickt')?.value.trim(); if (!text) return;
+    if (addTasksIn(text)) { const t = S.tasks[S.tasks.length - 1]; t.min = t.remaining = quickMin; setToday(curDay, t.id, 'in'); tasksChanged(); save(); dayChanged = true; }
+    openDaySheet(true);
+  },
+  'day-min'({ v }) { quickMin = +v; const keep = $('#quickt')?.value || ''; openDaySheet(); $('#quickt').value = keep; },
+  'day-set'({ id, v }) { setToday(curDay, id, v); dayChanged = true; openDaySheet(); },
+  'day-when'({ id, v }) { setTodayWhen(curDay, id, v); dayChanged = true; openDaySheet(); },
+  'day-open'({ id }) { dayOpen = dayOpen === id ? null : id; openDaySheet(); },
   move() {
     const t = new Date(U.ceil5(Date.now() + 30 * MIN));
     const places = [{ key: 'home', label: 'Home' }, ...knownPlaces()];
@@ -1645,6 +1685,7 @@ const act = {
       $('#newitem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act['item-add'](); } });
       return setTimeout(() => $('#newitem')?.focus(), 300);
     }
+    if (view === 'today') return openDaySheet();
     openSheet(`<h3>Add</h3><div class="wzlist">
       <button data-act="wiz-new" data-k="task"><b>Task</b><small>Something to get done</small></button>
       <button data-act="wiz-new" data-k="habit"><b>Habit</b><small>Something you do regularly</small></button>

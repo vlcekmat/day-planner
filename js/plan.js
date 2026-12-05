@@ -347,14 +347,20 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     })() : !t.habit ? [t] : whens(t).length > 1
     ? whens(t).map(a => ({ ...t, id: t.id + '#' + a, habit: { ...t.habit, when: a } }))
     : [{ ...t, habit: { ...t.habit, when: whens(t)[0] } }]);
+  // your choices for this day: do it today (first, even when it would wait), leave it out, and when today
+  const base = id => String(id).split('#')[0];
+  const inToday = t => (d.include || []).includes(base(t.id)), outToday = t => (d.exclude || []).includes(base(t.id));
   const tasks = pool
-    .filter(t => !t.days?.length || t.days.includes(weekday))
-    .filter(t => !waitForPrefDay(t))
-    .filter(habitOk)
+    .filter(t => !outToday(t))
+    .filter(t => inToday(t) || !t.days?.length || t.days.includes(weekday))
+    .filter(t => inToday(t) || !waitForPrefDay(t))
+    .filter(t => inToday(t) && t.habit ? !d.habits?.[t.id] : habitOk(t))
     .filter(t => !t.evRel || evMatch(t).length)
-    .filter(t => !t.done && (!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key) && (t.habit || t.remaining - (reserved[t.id] || 0) >= 1) && !blockedToday(t))
+    .filter(t => !t.done && (inToday(t) || ((!t.notBefore || t.notBefore <= key) && (!t.onDay || t.onDay <= key))) && (t.habit || t.remaining - (reserved[t.id] || 0) >= 1) && !blockedToday(t))
     .map((t, i) => {
       const w = taskWindow(t);
+      const tod = d.when?.[base(t.id)];
+      if (tod && TOD[tod]) { w.winStart = Math.max(w.winStart, U.at(key, TOD[tod][0])); w.winEnd = Math.min(w.winEnd, U.at(key, TOD[tod][1])); }
       const em = evMatch(t);
       if (em) {
         if (t.evRel.when === 'after') w.winStart = Math.max(w.winStart, Math.min(...em.map(e => effEnd[e.id] ?? e.end)));
@@ -407,7 +413,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
       }
       if (prefTods(t).length) hx.prefWins = prefTods(t).filter(x => TOD[x]).map(x => [U.at(key, TOD[x][0]), U.at(key, TOD[x][1])]);
       if (offDay(t)) hx.offDay = true;
-      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : pinned ? t.remaining : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, first: !!t.first || pinned || !!hx.exact, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i,
+      return { id: t.id, title: t.title, remaining: Math.max(1, t.habit ? t.min : pinned ? t.remaining : t.rush ? t.remaining - (reserved[t.id] || 0) : share(t)) * MIN, first: !!t.first || inToday(t) || pinned || !!hx.exact, prio: (t.habit ? 1 : Math.max(t.prio ? 1 : t.low ? -1 : 0, urgency(t))) - (offDay(t) ? 0.5 : 0), habit: !!t.habit, ...hx, order: i,
         splittable: !pinned && t.split !== 'no' && (typeof t.split === 'number' || (st.split && t.remaining >= 45) || !!t.spread),
         minChunk: typeof t.split === 'number' ? t.split : undefined, where: t.where?.key || 'any', needs: t.needs || [], ...w,
         dueAt: t.due && t.due < key ? Infinity : dueAt(t), // a deadline still ahead today beats one already missed
@@ -604,10 +610,18 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     errands.push(goB, taskB, backB);
     res.unplaced.splice(res.unplaced.indexOf(u), 1);
   }
+  // could this task happen where the event is? (a shower doesn't fit into a meeting at the office)
+  const HOME_WHEN = ['wake', 'bed', 'home'];
+  const couldBeThere = (t, e) => {
+    const at = evPlace[e.id]; if (!at) return true;   // where it is isn't known (or it's online): ask
+    const needPlace = t.where?.key || (t.habit && [t.habit.when].flat().some(w => HOME_WHEN.includes(w)) ? 'home' : null);
+    if (needPlace && needPlace !== at) return false;
+    return (t.needs || []).every(n => carried.has(n) || (thingAt[n] || []).includes(at));
+  };
   for (const u of res.unplaced) {
     const t = S.tasks.find(x => x.id === u.id);
     if (!t || t.where?.address || questions.some(q => q.kind === 'taskDuring' && q.task === t.id)) continue;
-    const e = undecided(t.id).find(e => e.end - Math.max(e.start, planStart) >= u.min * MIN);
+    const e = undecided(t.id).find(e => e.end - Math.max(e.start, planStart) >= u.min * MIN && couldBeThere(t, e));
     if (e) questions.push({ kind: 'taskDuring', task: t.id, name: t.title, ev: e.id });
   }
   res.blocks.push(...errands.filter(b => b.type === 'task'));
