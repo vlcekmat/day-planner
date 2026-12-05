@@ -206,6 +206,8 @@ const WD2 = { Mo: 'po', Tu: 'út', We: 'st', Th: 'čt', Fr: 'pá', Sa: 'so', Su:
 const tdur = s => s.replace(/(\d+)h (\d+)m\b/g, '$1 h $2 min').replace(/(\d+)h\b/g, '$1 h');
 const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
 const RX = [
+  [/^For (\d+) tasks?( · .+)?$/, (m, n, rest) => `Pro: ${n} ${+n === 1 ? 'úkol' : +n < 5 ? 'úkoly' : 'úkolů'}${rest || ''}`],
+  [/^Any (.+) task$/, (m, c) => `Jakýkoli úkol: ${CS[c] || c}`],
   // details of a task: "ideally morning or evening", "ideally weekdays", "ideally Mo We", "from 9:00", "by 12:00", "on Friday", "blocked until Tomorrow 9:00"
   [/^ideally ((?:morning|midday|afternoon|evening)(?: or (?:morning|midday|afternoon|evening))*)$/, (m, l) => 'ideálně ' + l.split(' or ').map(w => ({ morning: 'ráno', midday: 'v poledne', afternoon: 'odpoledne', evening: 'večer' })[w]).join(' nebo ')],
   [/^ideally (weekdays|weekends)$/, (m, w) => w === 'weekdays' ? 'ideálně v pracovní dny' : 'ideálně o víkendech'],
@@ -245,7 +247,7 @@ const RX = [
   [/^Leave (\d{1,2}:\d{2})$/, 'Odjezd $1'],
   [/^Leave (\d{1,2}:\d{2}), arrive (\d{1,2}:\d{2})$/, 'Odjezd $1, příjezd $2'],
   [/^Your route · leave (\d{1,2}:\d{2})$/, 'Vaše trasa · odjezd $1'],
-  [/^Car (.+)$/, (m, a) => 'Autem ' + tdur(a)], [/^Walk (.+)$/, (m, a) => 'Pěšky ' + tdur(a)], [/^Bike (.+)$/, (m, a) => 'Na kole ' + tdur(a)],
+  [/^Car (.+)$/, (m, a) => 'Autem ' + tdur(a)], [/^Drive (\d.*)$/, (m, a) => 'Autem ' + tdur(a)], [/^Walk (.+)$/, (m, a) => 'Pěšky ' + tdur(a)], [/^Bike (.+)$/, (m, a) => 'Na kole ' + tdur(a)],
   [/^Public transport (.+)$/, (m, a) => 'Hromadnou dopravou ' + tdur(a)],
   [/^Drive (.+) \(with current traffic\)$/, (m, a) => `Autem ${tdur(a)} (podle aktuální dopravy)`],
   [/^(Car|Walk|Bike|Public transport) about (.+) \(rough estimate\)$/, (m, k, a) => `${{ Car: 'Autem', Walk: 'Pěšky', Bike: 'Na kole', 'Public transport': 'Hromadnou dopravou' }[k]} asi ${tdur(a)} (hrubý odhad)`],
@@ -323,7 +325,7 @@ const PT = Object.entries({
   'Undo the move (back to {})': 'Vrátit přesun (zpět na {1})', 'Back to calendar version ({})': 'Zpět na verzi z kalendáře ({1})',
   'Possible places for “{}” (I ask each day)': 'Možná místa pro „{1}“ (ptám se každý den)', 'Possible places for “{}”': 'Možná místa pro „{1}“',
   'Move “{}”': 'Přesunout „{1}“', 'Arrive this much earlier. On top of your usual {} min for every trip (Settings).': 'Dorazíte o tolik dřív. Navíc k obvyklým {1} min u každé cesty (Nastavení).',
-  '{}× daily': '{1}× denně', 'today {}': 'dnes {1}', 'tomorrow {}': 'zítra {1}', 'after waking up': 'po probuzení', 'before bed': 'před spaním', 'arriving home': 'po příchodu domů', 'weekdays': 'pracovní dny', 'Anything': 'Cokoli', 'How often?': 'Jak často?', 'How often': 'Jak často', 'Once a week': 'Jednou týdně', '2× a week': '2× týdně', '3× a week': '3× týdně', '4× a week': '4× týdně', '5× a week': '5× týdně', 'Every 2 weeks': 'Jednou za 2 týdny', 'Once a month': 'Jednou za měsíc', 'once a week': 'jednou týdně', '3× a week': '3× týdně', '4× a week': '4× týdně', '5× a week': '5× týdně', 'every 2 weeks': 'jednou za 2 týdny', 'once a month': 'jednou za měsíc', 'tomorrow': 'zítra', 'light': 'lehké', 'normal': 'normální', 'hard': 'náročné', 'today': 'dnes', 'No details': 'žádné', 'no': 'ne', 'Events': 'Události', 'Mo': 'po', 'Tu': 'út', 'We': 'st', 'Th': 'čt', 'Fr': 'pá', 'Sa': 'so', 'Su': 'ne', 'weekends': 'víkendy', 'only after {}': 'jen po: {1}', 'only before {}': 'jen před: {1}', 'ideally after {}': 'ideálně po: {1}', 'only at {}': 'jen v: {1}', 'ideally at {}': 'ideálně v: {1}',
+  '{}× daily': '{1}× denně', 'today {}': 'dnes {1}', 'tomorrow {}': 'zítra {1}', 'after waking up': 'po probuzení', 'before bed': 'před spaním', 'arriving home': 'po příchodu domů', 'weekdays': 'pracovní dny', 'Anything': 'Cokoli', 'Any task in a category': 'Jakýkoli úkol v kategorii', 'How often?': 'Jak často?', 'How often': 'Jak často', 'Once a week': 'Jednou týdně', '2× a week': '2× týdně', '3× a week': '3× týdně', '4× a week': '4× týdně', '5× a week': '5× týdně', 'Every 2 weeks': 'Jednou za 2 týdny', 'Once a month': 'Jednou za měsíc', 'once a week': 'jednou týdně', '3× a week': '3× týdně', '4× a week': '4× týdně', '5× a week': '5× týdně', 'every 2 weeks': 'jednou za 2 týdny', 'once a month': 'jednou za měsíc', 'tomorrow': 'zítra', 'light': 'lehké', 'normal': 'normální', 'hard': 'náročné', 'today': 'dnes', 'No details': 'žádné', 'no': 'ne', 'Events': 'Události', 'Mo': 'po', 'Tu': 'út', 'We': 'st', 'Th': 'čt', 'Fr': 'pá', 'Sa': 'so', 'Su': 'ne', 'weekends': 'víkendy', 'only after {}': 'jen po: {1}', 'only before {}': 'jen před: {1}', 'ideally after {}': 'ideálně po: {1}', 'only at {}': 'jen v: {1}', 'ideally at {}': 'ideálně v: {1}',
   'New item “{}” added, see Items': 'Nová věc „{1}“ přidána, najdete ji ve Věcech', '{}/day': '{1}/den', 'waiting: {}': 'čeká se: {1}',
   'pieces of {}+ min': 'části od {1}+ min', '{} is a lot. How should it be done?': '{1} je hodně. Jak to udělat?',
   'They stay at {}.': 'Zůstávají tady: {1}.', 'It stays at {}.': 'Zůstává tady: {1}.', 'Do it at {}': 'Udělat to tady: {1}',
@@ -363,7 +365,8 @@ export function tr(s) {
   if (!s || lang() !== 'cs') return s;
   const t = s.trim(); if (!t || !/[A-Za-z]/.test(t)) return s;
   let r = one(t);
-  if (r == null && t.includes(' · ')) { const parts = t.split(' · '); const out = parts.map(p => one(p) ?? p); if (out.some((x, i) => x !== parts[i])) r = out.join(' · '); }
+  // joined pieces ("Walk 5 min → Metro A → Walk 11 min", "ideally morning · hard"): one by one
+  if (r == null && /( · | → )/.test(t)) { const parts = t.split(/( · | → )/); const out = parts.map((p, i) => i % 2 ? p : one(p) ?? p); if (out.some((x, i) => x !== parts[i])) r = out.join(''); }
   return r == null ? s : s.replace(t, r);
 }
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'CODE', 'PRE']);
