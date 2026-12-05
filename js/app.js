@@ -15,7 +15,7 @@ const isFixed = (b, key = curDay) => isFixedIn(b, key);
 import { deadlineRisks, weekDays, rushRisky } from './week.js';
 import { TOD, prefTod, prefDays, prefText, detailList, setDetail, solveClash } from './details.js';
 import { addItem, renameItem, itemUses, itemPlaceChoices, toggleItemAt, addItemPlace, setItemTake, setItemUsually, deleteItem } from './items.js';
-import { tasksChanged, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
+import { tasksChanged, HABIT_OFTEN, habitOften, setTaskField, parseDur, newCategory, setTaskPlace, toggleTaskDone, addTasks as addTasksIn, knownPlaces, thingName, HABIT_WHEN, habitText, CAT_COLORS, cats, catOf, isFun, EFF, dayIn, priOf, PRI, priRank, windowText, dueText, dueSoon, dailyMin, perDayText, parseDay, blockedNow, blockText, eventTitles, DAYS, daysText, setPri, setWin, refName, longTask, itemClash, keptAt, placeName, canTake } from './tasks.js';
 U.setLoc(locale());
 
 const { MIN, esc } = U;
@@ -1048,8 +1048,8 @@ function wizRender() {
       + (ws.includes('at') ? `<div class="times due2"><label>At what time?<input type="time" id="thtime" data-id="${t.id}" value="${t.habit.at || ''}"></label></div>` : '');
     next = `<button class="primary" data-act="wz-next">Next</button>`; skip = false;
   } else if (key === 'days') {
-    q = 'On which days?';
-    body = big('days', [['', 'Every day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']], [...(t.days || [])].sort().join());
+    q = 'How often?';
+    body = big('days', HABIT_OFTEN, habitOften(t));
   } else if (key === 'more') {
     q = 'Anything else?';
     body = `<div class="wzsum">${wizDetails(t).map(([k, l, v]) => `<button class="wzrow" data-act="wz-detail" data-k="${k}"><span>${l}</span><b>${v ? esc(v) : '<i class="muted">no</i>'}</b></button>`).join('')}</div>`;
@@ -1059,7 +1059,7 @@ function wizRender() {
     const row = (k, l, v) => `<button class="wzrow" data-act="wz-go" data-s="${steps.indexOf(k)}"><span>${l}</span><b>${esc(v)}</b></button>`;
     const extras = wizDetails(t).filter(x => x[2]).map(x => x[2]);
     body = `<div class="wzsum">${row('name', kind, t.title)}${row('cat', 'Category', cats().find(c => c.id === t.cat)?.name || 'none')}${row('time', 'Takes', U.dur(t.min))}${hab
-      ? row('moment', 'When', habitText(t) || 'any time') + row('days', 'Days', daysText(t) || 'every day')
+      ? row('moment', 'When', habitText(t) || 'any time') + row('days', 'How often', daysText(t) || 'every day')
       : row('prio', 'Importance', PRI[priOf(t)]) + row('due', 'Deadline', t.due ? dueText(t).replace(/^due /, '') : 'none')}${row('where', 'Where', t.where?.label || 'anywhere')}${row('items', 'Needs', (t.needs || []).map(thingName).join(', ') || 'nothing')}${row('more', 'Details', extras.length ? extras.join(' · ') : 'none')}</div>
       <p class="muted small">Tap a line to change it.</p>`;
     next = `<button class="primary" data-act="wz-done">Add ${kind.toLowerCase()}</button><button data-act="wz-done" data-more="1">Open the full editor</button>`; skip = false;
@@ -1141,8 +1141,8 @@ function openTaskEdit(t) {
       <div class="times"><label>Not before<input type="time" id="tafter" data-id="${id}" value="${t.after || ''}"></label>
         <label>Done by<input type="time" id="tbefore" data-id="${id}" value="${t.before || ''}"></label>
         ${hab ? '' : `<label class="full">Only on<input type="date" id="tday" data-id="${id}" value="${t.onDay || ''}"></label>`}</div>
-      <p class="lbl">Days</p>
-      <div class="chips">${[['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']].map(([v, l]) => `<button class="${[...(t.days || [])].sort().join() === v ? 'on' : ''}" data-act="tdays" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="lbl">${hab ? 'How often' : 'Days'}</p>
+      <div class="chips">${(hab ? HABIT_OFTEN : [['', 'Any day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends']]).map(([v, l]) => `<button class="${(hab ? habitOften(t) : [...(t.days || [])].sort().join()) === v ? 'on' : ''}" data-act="${hab ? 'thoften' : 'tdays'}" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="chips days">${DAYS.map(([v, l]) => `<button class="${t.days?.includes(v) ? 'on' : ''}" data-act="tday1" data-id="${id}" data-v="${v}">${l}</button>`).join('')}</div>
       <p class="lbl">After a task, habit or meal ${tip("Never planned before it. If it isn't planned that day, this waits.")}</p>
       ${afterSelect(t, true)}
@@ -1553,6 +1553,7 @@ const act = {
     touch(); refreshTaskEdit(t);
   },
   tmode({ v }) { taskView().mode = v; save(); render(); },
+  thoften({ id, v }) { const t = findTask(id); setTaskField(t, 'days', v); save(); touch(); refreshTaskEdit(t); },
   tdays({ id, v }) { const t = findTask(id); setDetail(t, 'days', v); touch(); refreshTaskEdit(t); },
   tday1({ id, v }) { const t = findTask(id); setDetail(t, 'day', v); touch(); refreshTaskEdit(t); },
   tevrel({ id, v }) { const t = findTask(id); setDetail(t, 'evRel', v); touch(); refreshTaskEdit(t); },

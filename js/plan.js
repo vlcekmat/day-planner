@@ -309,6 +309,7 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
   const habitOk = t => {
     if (!t.habit) return true;
     if (d.habits?.[t.id]) return false; // done today
+    if (!habitDueOn(t, key)) return false; // a few times a week, every 2 weeks...: not this day
     const w = t.habit.when;
     if (w === 'home') return !!homeAt;
     if (w === 'wake') return wakeAt + 30 * MIN > planStart;
@@ -656,4 +657,25 @@ export async function buildPlan(key, progress = () => {}, { dry = false } = {}) 
     })(), wakeAt, bedAt: dayEnd, allDay: d.events.filter(e => e.allDay).map(e => e.title),
     createdAt: now, origin: origin?.label || null, zones,
   };
+}
+
+/**
+ * Does a habit with a frequency come up on this day? Spread out: not within a few days of the last time
+ * (done, or already planned on an earlier day), and not more often than asked in a week (Monday to Sunday).
+ */
+export function habitDueOn(t, key) {
+  const f = t.habit?.freq; if (!f) return true;
+  const weeks = f.weeks || 1, times = f.times || 1, gap = Math.max(1, Math.floor(7 * weeks / times)), today = U.todayKey();
+  const happened = k => {
+    const d = S.days[k]; if (!d) return false;
+    if (Object.keys(d.habits || {}).some(h => h.split('#')[0] === t.id)) return true;
+    return k >= today && !!d.plan?.blocks?.some(b => b.type === 'task' && String(b.taskId).split('#')[0] === t.id && !b.skip);
+  };
+  for (let i = 1; i < gap; i++) if (happened(U.addDays(key, -i))) return false;
+  if (weeks === 1) {
+    const back = (new Date(U.at(key, '12:00')).getDay() + 6) % 7;   // days since Monday
+    let n = 0; for (let i = 1; i <= back; i++) if (happened(U.addDays(key, -i))) n++;
+    if (n >= times) return false;
+  }
+  return true;
 }

@@ -2,7 +2,8 @@
 // No screen code here.
 import { S, save, getDay } from './store.js';
 import * as U from './util.js';
-import { placeFor as placeOf, mealList } from './plan.js';
+import { placeFor as placeOf, mealList, habitDueOn } from './plan.js';
+export { habitDueOn };
 import { findTask, habitWhens, habitKey } from './actions.js';
 
 /** Tasks changed: plans for later days need redoing. (The web app also redraws.) */
@@ -30,7 +31,7 @@ export function habitText(t, occ) {
   const name = w => w === 'after' ? 'after ' + (refName(h.after) || '…') : w === 'before' ? 'before ' + (refName(h.before) || '…')
     : w === 'at' ? 'at ' + (h.at || '…') : HABIT_WHEN.find(([v]) => v === w)?.[1].toLowerCase() || '';
   const parts = ws.filter(Boolean).map(name);
-  return (habitWhens(t).length > 1 ? `${habitWhens(t).length}× daily` : 'daily') + (parts.length ? ' · ' + parts.join(', ') : '');
+  return (freqText(t) || (habitWhens(t).length > 1 ? `${habitWhens(t).length}× daily` : 'daily')) + (parts.length ? ' · ' + parts.join(', ') : '');
 }
 export function addTasks(text, opts = {}) {
   let n = 0;
@@ -182,7 +183,19 @@ export function eventTitles() {
   return [...n.values()].sort((a, b) => b.n - a.n).map(c => c.title);
 }
 export const DAYS = [[1, 'Mo'], [2, 'Tu'], [3, 'We'], [4, 'Th'], [5, 'Fr'], [6, 'Sa'], [0, 'Su']];
+// ── How often a habit happens: on some days of the week, or N times every N weeks (habit.freq = { times, weeks }) ──
+export const HABIT_OFTEN = [['', 'Every day'], ['1,2,3,4,5', 'Weekdays'], ['0,6', 'Weekends'], ['f:1:1', 'Once a week'], ['f:2:1', '2× a week'],
+  ['f:3:1', '3× a week'], ['f:4:1', '4× a week'], ['f:5:1', '5× a week'], ['f:1:2', 'Every 2 weeks'], ['f:1:4', 'Once a month']];
+/** The answer to "How often?" ('' = every day) */
+export const habitOften = t => t.habit?.freq ? `f:${t.habit.freq.times}:${t.habit.freq.weeks}` : [...(t.days || [])].sort().join();
+/** "2× a week", "every 2 weeks" ('' when not set) */
+export function freqText(t) {
+  const f = t.habit?.freq; if (!f) return '';
+  const l = HABIT_OFTEN.find(([v]) => v === `f:${f.times}:${f.weeks}`)?.[1];
+  return l ? l.charAt(0).toLowerCase() + l.slice(1) : `${f.times}× in ${f.weeks} weeks`;
+}
 export function daysText(t) {
+  if (t.habit?.freq) return freqText(t);
   const d = t.days; if (!d?.length) return '';
   const k = [...d].sort().join();
   if (k === '1,2,3,4,5') return 'weekdays';
@@ -227,7 +240,11 @@ export function setTaskField(t, k, v) {
     const cur = habitWhens(t), when = !v ? [] : cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v];
     t.habit = { ...(t.habit || {}), when };
   }
-  else if (k === 'days') { if (v) t.days = v.split(',').map(Number); else delete t.days; }
+  else if (k === 'days') {
+    if (t.habit) delete t.habit.freq;
+    if (v.startsWith('f:') && t.habit) { const [, times, weeks] = v.split(':').map(Number); t.habit.freq = { times, weeks }; delete t.days; }
+    else if (v) t.days = v.split(',').map(Number); else delete t.days;
+  }
   else if (k === 'item') { const n = t.needs || []; t.needs = n.includes(v) ? n.filter(x => x !== v) : [...n, v]; if (!t.needs.length) delete t.needs; }
   tasksChanged();
 }
